@@ -1,0 +1,25 @@
+{
+  "name": "@meyverick/pi-bolt-relay-supervisor-win32-x64",
+  "version": "0.1.0",
+  "description": "pi-bolt-relay supervisor sidecar binary for win32-x64 (published separately; see the pi-bolt-relay wiki).",
+  "license": "MIT",
+  "author": "meyverick",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/meyverick/pi-dual-engine.git",
+    "directory": "pi-bolt-relay/packages/win32-x64"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "pi-bolt-relay-supervisor",
+    "pi-bolt-relay-supervisor.exe"
+  ]
+}

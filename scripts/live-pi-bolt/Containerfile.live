@@ -1,0 +1,13 @@
+# Linux x64 verification image for pi-bolt-relay task 7.2.
+# Rust (native sidecar build/tests) + Bun (module build/tests and the
+# in-container harness) + Node/npm (official pi-bolt npm install).
+FROM oven/bun:1 AS bunbin
+
+FROM rust:1-bookworm
+COPY --from=bunbin /usr/local/bin/bun /usr/local/bin/bun
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    nodejs npm procps git curl ca-certificates openssl xz-utils python3 \
+  && rm -rf /var/lib/apt/lists/*
+LABEL org.meyverick.verify="pi-bolt-relay-7.2"
+WORKDIR /work
