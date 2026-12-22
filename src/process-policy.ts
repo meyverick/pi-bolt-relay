@@ -20,6 +20,16 @@
  * mirror (jobs, watches, cursors, input chains, queued events), notifies
  * each affected owner that its jobs were lost, and refuses stale host IDs
  * instead of letting them alias new jobs.
+ *
+ * Events can beat registration: the sidecar may emit `exited`/
+ * `watch_triggered` for a launch or watch_add before its reply line is
+ * processed. While a launch/watch_add request is in flight, events for
+ * not-yet-registered jobs/watches are buffered (bounded per bucket) and
+ * replayed through the normal handler once the reply records the job/
+ * watch, so they reach the correct subscribers in either wire order.
+ * Unknown-watch events never fall back to the job owner; buffers are
+ * discarded on registration failure, crash, and dispose, and when no
+ * registration remains that could claim them.
  */
 import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -60,6 +70,8 @@ export type ProcessPolicyDeps = {
   readonly isLiveParticipant: (handle: string) => boolean;
   /** Route a pending event to an agent's wakeup coordinator. */
   readonly onProcessEvent: (item: PendingProcessEvent & ExternalWakeupItem) => void;
+  /** Fired when the running/stopping job set changes (launch, stop, exit, crash, dispose). */
+  readonly onStateChange?: () => void;
   /** Environment merged under per-launch env overrides. Defaults to process.env. */
   readonly inheritedEnv?: Readonly<Record<string, string | undefined>>;
 };
@@ -106,6 +118,14 @@ type WatchRecord = {
 };
 
 const DEFAULT_MAX_READ_BYTES = 32_768;
+/** Max events buffered per not-yet-registered job/watch bucket (A4). */
+const EARLY_EVENT_BUFFER_CAP = 128;
+
+type PendingLaunch = { readonly caller: string };
+
+type PendingWatchAdd = { readonly caller: string; readonly rawJobId: string };
+
+type EarlyWatchBucket = { readonly rawJobId: string; readonly events: SidecarEvent[] };
 
 function canonicalize(path: string): string {
   // Resolve symlinks on the existing prefix; append the nonexistent rest.
@@ -157,6 +177,10 @@ export class ProcessPolicy {
   private readonly watches = new Map<string, WatchRecord>();
   private readonly pendingEvents = new Map<string, PendingProcessEvent[]>();
   private readonly inputChains = new Map<string, Promise<unknown>>();
+  private readonly pendingLaunches = new Set<PendingLaunch>();
+  private readonly earlyJobEvents = new Map<string, SidecarEvent[]>();
+  private readonly pendingWatchAdds = new Set<PendingWatchAdd>();
+  private readonly earlyWatchEvents = new Map<string, EarlyWatchBucket>();
   private eventSeq = 0;
   private incarnation = 1;
 
@@ -164,6 +188,19 @@ export class ProcessPolicy {
     this.deps = deps;
     this.deps.client.setEventHandler((event) => this.handleSidecarEvent(event));
     this.deps.client.setCrashHandler((error) => this.handleCrash(error));
+  }
+
+  private emitStateChange(): void {
+    this.deps.onStateChange?.();
+  }
+
+  /** Jobs currently running or stopping (the footer-visible set). */
+  runningProcessCount(): number {
+    let count = 0;
+    for (const job of this.jobs.values()) {
+      if (job.state === "running" || job.state === "stopping") count += 1;
+    }
+    return count;
   }
 
   private hostJobId(rawJobId: string): string {
@@ -184,6 +221,60 @@ export class ProcessPolicy {
 
   private cursorKey(agent: string, hostJobId: string, stream: string): string {
     return `${agent}\n${hostJobId}\n${stream}`;
+  }
+
+  private hasPendingWatchAdd(rawJobId: string): boolean {
+    for (const pending of this.pendingWatchAdds) {
+      if (pending.rawJobId === rawJobId) return true;
+    }
+    return false;
+  }
+
+  private bufferEarlyJobEvent(rawJobId: string, event: SidecarEvent): void {
+    const bucket = this.earlyJobEvents.get(rawJobId) ?? [];
+    // `exited` is once-per-job and terminal; always admit it past the cap.
+    if (bucket.length < EARLY_EVENT_BUFFER_CAP || event.event === "exited") {
+      bucket.push(event);
+    }
+    this.earlyJobEvents.set(rawJobId, bucket);
+  }
+
+  private bufferEarlyWatchEvent(rawWatchId: string, rawJobId: string, event: SidecarEvent): void {
+    const bucket = this.earlyWatchEvents.get(rawWatchId) ?? { rawJobId, events: [] };
+    if (bucket.events.length < EARLY_EVENT_BUFFER_CAP) bucket.events.push(event);
+    this.earlyWatchEvents.set(rawWatchId, bucket);
+  }
+
+  private discardEarlyWatchEventsForJob(rawJobId: string): void {
+    if (this.hasPendingWatchAdd(rawJobId)) return;
+    for (const [rawWatchId, bucket] of this.earlyWatchEvents) {
+      if (bucket.rawJobId === rawJobId) this.earlyWatchEvents.delete(rawWatchId);
+    }
+  }
+
+  /**
+   * True when a registration reply lands after its caller departed
+   * (despawn raced the in-flight request): the caller is not the
+   * foreground coordinator and no longer names a live participant.
+   */
+  private callerDeparted(caller: string): boolean {
+    if (caller === this.deps.foregroundHandle) return false;
+    try {
+      return !this.deps.isLiveParticipant(caller);
+    } catch {
+      return false;
+    }
+  }
+
+  private replayEvents(events: readonly SidecarEvent[]): void {
+    for (const event of events) {
+      try {
+        this.handleSidecarEvent(event);
+      } catch {
+        // One bad replayed event must not fail the registration that
+        // already succeeded (mirrors the transport-layer isolation).
+      }
+    }
   }
 
   private authorizeWatches(
@@ -234,19 +325,31 @@ export class ProcessPolicy {
       }
       Object.assign(mergedEnv, params.env);
     }
-    const result = await this.deps.client.request<Record<string, unknown>>("launch", {
-      command: params.command,
-      ...(params.args !== undefined ? { args: [...params.args] } : {}),
-      cwd: resolve(callerCwd, params.cwd ?? "."),
-      ...(mergedEnv !== undefined ? { env: mergedEnv } : {}),
-      mode,
-      ...(params.cols !== undefined ? { cols: params.cols } : {}),
-      ...(params.rows !== undefined ? { rows: params.rows } : {}),
-      ...(params.timeout_ms !== undefined ? { timeout_ms: params.timeout_ms } : {}),
-      ...(params.notify_mode !== undefined ? { notify_mode: params.notify_mode } : {}),
-      ...(params.label !== undefined ? { label: params.label } : {}),
-      ...(authorizedWatches !== undefined ? { watches: authorizedWatches } : {}),
-    });
+    // Register the in-flight launch before sending: sidecar events for
+    // the new job (e.g. a fast exit) can arrive before the reply, and
+    // are buffered by raw job id until the reply records the job (A4).
+    const pendingLaunch: PendingLaunch = { caller };
+    this.pendingLaunches.add(pendingLaunch);
+    let result: Record<string, unknown>;
+    try {
+      result = await this.deps.client.request<Record<string, unknown>>("launch", {
+        command: params.command,
+        ...(params.args !== undefined ? { args: [...params.args] } : {}),
+        cwd: resolve(callerCwd, params.cwd ?? "."),
+        ...(mergedEnv !== undefined ? { env: mergedEnv } : {}),
+        mode,
+        ...(params.cols !== undefined ? { cols: params.cols } : {}),
+        ...(params.rows !== undefined ? { rows: params.rows } : {}),
+        ...(params.timeout_ms !== undefined ? { timeout_ms: params.timeout_ms } : {}),
+        ...(params.notify_mode !== undefined ? { notify_mode: params.notify_mode } : {}),
+        ...(params.label !== undefined ? { label: params.label } : {}),
+        ...(authorizedWatches !== undefined ? { watches: authorizedWatches } : {}),
+      });
+    } catch (error) {
+      this.pendingLaunches.delete(pendingLaunch);
+      if (this.pendingLaunches.size === 0) this.earlyJobEvents.clear();
+      throw error;
+    }
     const rawJobId = String(result.job_id);
     const hostJobId = this.hostJobId(rawJobId);
     const notifyMode: NotifyMode =
@@ -284,12 +387,37 @@ export class ProcessPolicy {
         }
       }
     }
+    this.pendingLaunches.delete(pendingLaunch);
+    const bufferedEvents = this.earlyJobEvents.get(rawJobId);
+    if (bufferedEvents !== undefined) {
+      this.earlyJobEvents.delete(rawJobId);
+      this.replayEvents(bufferedEvents);
+    }
+    if (this.pendingLaunches.size === 0) this.earlyJobEvents.clear();
+    // Despawn may have raced this launch: apply the departure semantics
+    // to the just-registered job instead of leaving it owned by a gone
+    // participant (agent jobs stop, session jobs transfer, watches drop).
+    let departedCleanup = false;
+    if (this.callerDeparted(caller)) {
+      departedCleanup = true;
+      try {
+        await this.handleWorkerGone(caller);
+      } catch {
+        // Registration succeeded; departure cleanup is best effort here.
+      }
+    }
+    this.emitStateChange();
+    const finalJob = this.jobs.get(hostJobId);
     return {
       job_id: hostJobId,
       mode: job.mode,
       lifetime,
-      owner: caller,
-      state: String(result.state ?? "running"),
+      owner: finalJob?.owner ?? caller,
+      state:
+        finalJob !== undefined &&
+        ((bufferedEvents !== undefined && bufferedEvents.length > 0) || departedCleanup)
+          ? finalJob.state
+          : String(result.state ?? "running"),
       revision: job.revision,
     };
   }
@@ -395,10 +523,22 @@ export class ProcessPolicy {
   ): Promise<{ watch_id: string }> {
     const [authorizedWatch] = this.authorizeWatches([watch], callerCwd);
     const rawJobId = this.toRawJobId(hostJobId);
-    const result = await this.deps.client.request<Record<string, unknown>>("watch_add", {
-      job_id: rawJobId,
-      watch: authorizedWatch,
-    });
+    // In-flight registration (A4): watch events the sidecar emits before
+    // the watch_add reply (e.g. an immediate output-scan hit) are
+    // buffered by raw watch id until the reply records the watch owner.
+    const pendingWatchAdd: PendingWatchAdd = { caller, rawJobId };
+    this.pendingWatchAdds.add(pendingWatchAdd);
+    let result: Record<string, unknown>;
+    try {
+      result = await this.deps.client.request<Record<string, unknown>>("watch_add", {
+        job_id: rawJobId,
+        watch: authorizedWatch,
+      });
+    } catch (error) {
+      this.pendingWatchAdds.delete(pendingWatchAdd);
+      this.discardEarlyWatchEventsForJob(rawJobId);
+      throw error;
+    }
     const rawWatchId = String(result.watch_id);
     const hostWatchId = this.hostWatchId(rawWatchId);
     this.watches.set(rawWatchId, {
@@ -407,6 +547,20 @@ export class ProcessPolicy {
       job_id: hostJobId,
       owner: caller,
     });
+    this.pendingWatchAdds.delete(pendingWatchAdd);
+    const buffered = this.earlyWatchEvents.get(rawWatchId);
+    if (buffered !== undefined) {
+      this.earlyWatchEvents.delete(rawWatchId);
+      this.replayEvents(buffered.events);
+    }
+    this.discardEarlyWatchEventsForJob(rawJobId);
+    if (this.callerDeparted(caller)) {
+      try {
+        await this.handleWorkerGone(caller);
+      } catch {
+        // Registration succeeded; departure cleanup is best effort here.
+      }
+    }
     return { watch_id: hostWatchId };
   }
 
@@ -483,7 +637,9 @@ export class ProcessPolicy {
       ...(graceMs !== undefined ? { grace_ms: graceMs } : {}),
     });
     const tracked = this.jobs.get(hostJobId);
-    if (tracked && result.state === "stopping") tracked.state = "stopping";
+    // Never regress an exited job (its event may have beaten this reply).
+    if (tracked && result.state === "stopping" && tracked.state === "running") tracked.state = "stopping";
+    this.emitStateChange();
     return { ...result, job_id: hostJobId, owner: tracked?.owner };
   }
 
@@ -601,6 +757,7 @@ export class ProcessPolicy {
   async dispose(): Promise<void> {
     await this.deps.client.dispose();
     this.clearMirror();
+    this.emitStateChange();
   }
 
   private clearMirror(): void {
@@ -611,6 +768,10 @@ export class ProcessPolicy {
     this.pendingEvents.clear();
     this.cursors.clear();
     this.inputChains.clear();
+    this.pendingLaunches.clear();
+    this.earlyJobEvents.clear();
+    this.pendingWatchAdds.clear();
+    this.earlyWatchEvents.clear();
   }
 
   /**
@@ -632,6 +793,7 @@ export class ProcessPolicy {
     }
     this.clearMirror();
     this.incarnation += 1;
+    this.emitStateChange();
 
     const notified = new Set<string>();
     for (const job of affected) {
@@ -692,16 +854,28 @@ export class ProcessPolicy {
     if (!rawJobId) return;
     const hostJobId = this.rawToHost.get(rawJobId) ?? rawJobId;
     const tracked = this.jobs.get(hostJobId);
-    if (!tracked) return;
+    if (!tracked) {
+      // Job still being registered by an in-flight launch: buffer until
+      // its reply records the job, then replay (A4). With no launch in
+      // flight the event is stale and dropped.
+      if (this.pendingLaunches.size > 0) this.bufferEarlyJobEvent(rawJobId, event);
+      return;
+    }
     const mode = tracked.notifyMode;
 
     if (event.event === "exited") {
       tracked.state = "exited";
       this.jobs.set(hostJobId, tracked);
+      this.emitStateChange();
       if (!this.notifyAllows(mode, "exited")) return;
       const recipients = new Set<string>([tracked.owner]);
       for (const watch of this.watches.values()) {
         if (watch.job_id === hostJobId) recipients.add(watch.owner);
+      }
+      // Watchers whose watch_add is still in flight are subscribers too:
+      // the exit must reach them even though their reply lands later.
+      for (const pending of this.pendingWatchAdds) {
+        if (pending.rawJobId === rawJobId) recipients.add(pending.caller);
       }
       const outcome = event.outcome as Record<string, unknown> | undefined;
       const text = `[relay process] ${hostJobId} exited (${outcome?.kind ?? "unknown"})`;
@@ -714,7 +888,16 @@ export class ProcessPolicy {
     if (event.event === "watch_triggered" || event.event === "watch_error") {
       const rawWatchId = typeof event.watch_id === "string" ? event.watch_id : undefined;
       const record = rawWatchId ? this.watches.get(rawWatchId) : undefined;
-      const owner = record?.owner ?? tracked.owner;
+      if (record === undefined) {
+        // Never fall back to the job owner for an unregistered watch:
+        // it may belong to an in-flight watch_add on this job, in which
+        // case buffer it until that reply records the real owner (A4).
+        if (rawWatchId !== undefined && this.hasPendingWatchAdd(rawJobId)) {
+          this.bufferEarlyWatchEvent(rawWatchId, rawJobId, event);
+        }
+        return;
+      }
+      const owner = record.owner;
       const isReady = event.event === "watch_triggered" && event.kind === "ready";
       const category = event.event === "watch_error" ? "watch_error" : isReady ? "ready" : "watch";
       if (!this.notifyAllows(mode, category)) return;
@@ -726,7 +909,7 @@ export class ProcessPolicy {
       this.routeEvent(owner, text, {
         job_id: hostJobId,
         event: event.event,
-        watch_id: record?.hostWatchId ?? rawWatchId ?? null,
+        watch_id: record.hostWatchId,
         kind: typeof event.kind === "string" ? event.kind : null,
       });
       return;

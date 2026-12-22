@@ -43,7 +43,7 @@ Process supervision delegates to a single tiny Rust binary, `pi-bolt-relay-super
 | Wakeup engine | `src/wakeups.ts` |
 | Coordination tools | `src/tools-relay.ts` |
 | Process policy + tools + sidecar client | `src/process-policy.ts`, `src/tools-process.ts`, `src/sidecar-client.ts` |
-| `/relay` command + footer + renderers | `src/ui.ts` |
+| `/relay` command + footer (agents, unread, running processes) + renderers | `src/ui.ts` |
 | Packaged texts | `resources/`, embedded at build time by `scripts/gen-embedded-resources.ts` |
 
 Packaged Markdown is embedded into a generated module at build time, so `tsc`, tests, and `pi-bolt compile` all see identical in-memory strings with zero runtime disk reads for packaged assets.

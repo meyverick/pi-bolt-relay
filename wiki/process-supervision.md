@@ -24,6 +24,8 @@ There are no per-job privacy modes, grants, or leases: every live participant ca
 - **`agent` lifetime:** the job stops cleanly when its launcher departs, even after an ownership transfer.
 - Yielding a turn never stops either lifetime. Despawn results report `stopped_agent_jobs` and `transferred_session_jobs`; `/relay processes` lists real jobs with owners.
 
+The coordinator footer counts running and stopping supervised jobs alongside agents and unread messages. It stays visible while any supervised process runs — even with no workers spawned and nothing unread — and refreshes on launch, exit, stop, and supervisor crash, not only on agent events.
+
 Output storage is bounded in the sidecar (256 KiB hot RAM per job, spill to private temp storage outside the project, 8 MiB per job / 64 MiB per session quotas) with evictions reported explicitly as gaps/truncation — bulk output never crosses the control pipe unsolicited, and draining never stalls a verbose child.
 
 ## The sidecar binary

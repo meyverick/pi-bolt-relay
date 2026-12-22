@@ -13,6 +13,10 @@ class StubClient {
   inputEvents: string[] = [];
 
   crashHandler: ((error: Error) => void) | undefined;
+  /** Invoked synchronously inside request() before the reply resolves (A4 races). */
+  requestHook: ((op: string, params: Record<string, unknown>) => void) | undefined;
+  launchError: Error | undefined;
+  watchAddError: Error | undefined;
 
   setEventHandler(handler: (event: SidecarEvent) => void): void {
     this.handler = handler;
@@ -38,6 +42,9 @@ class StubClient {
 
   async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
     this.calls.push({ op, params });
+    this.requestHook?.(op, params);
+    if (op === "launch" && this.launchError !== undefined) throw this.launchError;
+    if (op === "watch_add" && this.watchAddError !== undefined) throw this.watchAddError;
     if (op === "launch") {
       return {
         job_id: "job-1",
@@ -92,6 +99,7 @@ function makePolicy(
 ) {
   const client = new StubClient();
   const routed: PendingProcessEvent[] = [];
+  const stateChanges: number[] = [];
   const live = new Set(options.live ?? ["lead", "backend", "qa"]);
   const policy = new ProcessPolicy({
     client: client as unknown as SidecarClient,
@@ -101,9 +109,12 @@ function makePolicy(
     onProcessEvent: (item) => {
       routed.push(item);
     },
+    onStateChange: () => {
+      stateChanges.push(1);
+    },
     ...(options.inheritedEnv !== undefined ? { inheritedEnv: options.inheritedEnv } : {}),
   });
-  return { client, policy, routed };
+  return { client, policy, routed, stateChanges, live };
 }
 
 describe("ProcessPolicy launch gating and ownership", () => {
@@ -292,22 +303,28 @@ describe("ProcessPolicy regressions F11-F19", () => {
   test("F14 notify modes gate exited/ready/watch/watch_error/possible_input routing", async () => {
     const { client, policy, routed } = makePolicy();
     await policy.launch("backend", { command: "node", notify_mode: "silent" });
+    const { watch_id: watchId } = await policy.watchAdd("backend", "job-1", {
+      condition: { kind: "output", query: "x" },
+    });
     client.emit({ event: "exited", job_id: "job-1", outcome: { kind: "success" }, seq: 1 });
-    client.emit({ event: "watch_triggered", job_id: "job-1", watch_id: "watch-1", kind: "output", seq: 2 });
+    client.emit({ event: "watch_triggered", job_id: "job-1", watch_id: watchId, kind: "output", seq: 2 });
     expect(routed).toEqual([]);
   });
 
   test("F14 lifecycle delivers exits, readiness and watch errors but not output matches or prompts", async () => {
     const { client, policy, routed } = makePolicy();
     await policy.launch("backend", { command: "node", notify_mode: "lifecycle" });
-    client.emit({ event: "watch_triggered", job_id: "job-1", watch_id: "watch-1", kind: "output", seq: 1 });
+    const { watch_id: watchId } = await policy.watchAdd("backend", "job-1", {
+      condition: { kind: "http", url: "http://localhost:9/" },
+    });
+    client.emit({ event: "watch_triggered", job_id: "job-1", watch_id: watchId, kind: "output", seq: 1 });
     client.emit({ event: "possible_input", job_id: "job-1", kind: "prompt", excerpt: "?", seq: 2 });
     expect(routed).toEqual([]);
-    client.emit({ event: "watch_triggered", job_id: "job-1", watch_id: "watch-1", kind: "ready", seq: 3 });
+    client.emit({ event: "watch_triggered", job_id: "job-1", watch_id: watchId, kind: "ready", seq: 3 });
     client.emit({
       event: "watch_error",
       job_id: "job-1",
-      watch_id: "watch-1",
+      watch_id: watchId,
       code: "probe_timeout",
       seq: 4,
     });
@@ -436,5 +453,313 @@ describe("ProcessPolicy regressions F11-F19", () => {
     expect(new Set(pairs).size).toBe(pairs.length);
     expect(new Set(lost.map((r) => r.agent))).toEqual(new Set(["backend", "qa", "lead"]));
     expect(lost).toHaveLength(3);
+  });
+});
+
+describe("ProcessPolicy running count and state-change notifications (A3)", () => {
+  test("runningProcessCount follows launch, stop, exit, and crash; onStateChange fires at each", async () => {
+    const { client, policy, stateChanges } = makePolicy();
+    expect(policy.runningProcessCount()).toBe(0);
+    expect(stateChanges).toHaveLength(0);
+
+    await policy.launch("lead", { command: "node" });
+    expect(policy.runningProcessCount()).toBe(1);
+    const afterLaunch = stateChanges.length;
+    expect(afterLaunch).toBeGreaterThan(0);
+
+    await policy.stop("job-1");
+    // Stopping jobs still count as running processes.
+    expect(policy.getJob("job-1")?.state).toBe("stopping");
+    expect(policy.runningProcessCount()).toBe(1);
+    expect(stateChanges.length).toBeGreaterThan(afterLaunch);
+    const afterStop = stateChanges.length;
+
+    client.emit({ event: "exited", job_id: "job-1", outcome: { kind: "success" }, seq: 2 });
+    expect(policy.runningProcessCount()).toBe(0);
+    expect(stateChanges.length).toBeGreaterThan(afterStop);
+    const afterExit = stateChanges.length;
+
+    await policy.launch("lead", { command: "node" });
+    expect(policy.runningProcessCount()).toBe(1);
+    client.crash(new Error("supervisor exited unexpectedly"));
+    expect(policy.runningProcessCount()).toBe(0);
+    expect(stateChanges.length).toBeGreaterThan(afterExit);
+  });
+
+  test("silent exits still drop the running count and notify state change", async () => {
+    const { client, policy, routed, stateChanges } = makePolicy();
+    await policy.launch("lead", { command: "node", notify_mode: "silent" });
+    expect(policy.runningProcessCount()).toBe(1);
+    const afterLaunch = stateChanges.length;
+    const routedBefore = routed.length;
+
+    client.emit({ event: "exited", job_id: "job-1", outcome: { kind: "success" }, seq: 1 });
+    expect(policy.runningProcessCount()).toBe(0);
+    expect(stateChanges.length).toBeGreaterThan(afterLaunch);
+    // Silent mode routes no wakeup event, but the footer-visible count changed.
+    expect(routed.length).toBe(routedBefore);
+  });
+});
+
+describe("ProcessPolicy early events before registration replies (A4)", () => {
+  test("exited arriving before the launch reply is replayed: owner routed, count drops", async () => {
+    const { client, policy, routed } = makePolicy();
+    client.requestHook = (op) => {
+      if (op === "launch") {
+        client.emit({ event: "exited", job_id: "job-1", outcome: { kind: "success" }, seq: 1 });
+      }
+    };
+    const launched = await policy.launch("backend", { command: "true" });
+    client.requestHook = undefined;
+    expect(launched.state).toBe("exited");
+    expect(policy.getJob("job-1")?.state).toBe("exited");
+    expect(policy.runningProcessCount()).toBe(0);
+    expect(routed).toHaveLength(1);
+    expect(routed[0]).toMatchObject({ agent: "backend", details: { job_id: "job-1", event: "exited" } });
+  });
+
+  test("launch-time watch and possible_input events arriving before the reply reach the caller", async () => {
+    const { client, policy, routed } = makePolicy();
+    client.requestHook = (op) => {
+      if (op === "launch") {
+        client.emit({
+          event: "watch_triggered",
+          job_id: "job-1",
+          watch_id: "watch-1",
+          kind: "terminal",
+          seq: 1,
+        });
+        client.emit({ event: "possible_input", job_id: "job-1", kind: "prompt", excerpt: "?", seq: 2 });
+        client.emit({ event: "exited", job_id: "job-1", outcome: { kind: "success" }, seq: 3 });
+      }
+    };
+    const launched = await policy.launch("backend", {
+      command: "node",
+      mode: "pty",
+      notify_mode: "adaptive",
+      watches: [{ condition: { kind: "terminal" } }],
+    });
+    client.requestHook = undefined;
+    expect(launched.state).toBe("exited");
+    expect(policy.runningProcessCount()).toBe(0);
+    const watchRoutes = routed.filter((r) => r.details.event === "watch_triggered");
+    expect(watchRoutes).toHaveLength(1);
+    expect(watchRoutes[0]).toMatchObject({ agent: "backend", details: { watch_id: "watch-1" } });
+    expect(routed.some((r) => r.agent === "backend" && r.details.event === "possible_input")).toBe(true);
+    expect(routed.some((r) => r.agent === "backend" && r.details.event === "exited")).toBe(true);
+  });
+
+  test("watch_triggered before the watch_add reply routes to the watch caller, never the job owner", async () => {
+    const { client, policy, routed } = makePolicy();
+    await policy.launch("lead", { command: "node" });
+    routed.length = 0;
+    client.requestHook = (op) => {
+      if (op === "watch_add") {
+        client.emit({
+          event: "watch_triggered",
+          job_id: "job-1",
+          watch_id: "watch-9",
+          kind: "output",
+          excerpt: "ready",
+          seq: 5,
+        });
+      }
+    };
+    const added = await policy.watchAdd("qa", "job-1", { condition: { kind: "output", query: "ready" } });
+    client.requestHook = undefined;
+    expect(added.watch_id).toBe("watch-9");
+    const triggers = routed.filter((r) => r.details.event === "watch_triggered");
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]).toMatchObject({ agent: "qa", details: { job_id: "job-1", watch_id: "watch-9" } });
+    expect(routed.some((r) => r.agent === "lead")).toBe(false);
+  });
+
+  test("watch_error before the watch_add reply routes to the watch caller", async () => {
+    const { client, policy, routed } = makePolicy();
+    await policy.launch("lead", { command: "node" });
+    routed.length = 0;
+    client.requestHook = (op) => {
+      if (op === "watch_add") {
+        client.emit({
+          event: "watch_error",
+          job_id: "job-1",
+          watch_id: "watch-9",
+          code: "probe_timeout",
+          seq: 6,
+        });
+      }
+    };
+    await policy.watchAdd("qa", "job-1", { condition: { kind: "http", url: "http://localhost:9/" } });
+    client.requestHook = undefined;
+    expect(routed).toHaveLength(1);
+    expect(routed[0]).toMatchObject({ agent: "qa", details: { watch_id: "watch-9" } });
+  });
+
+  test("exited while a watch_add is in flight also reaches the pending watcher", async () => {
+    const { client, policy, routed } = makePolicy();
+    await policy.launch("lead", { command: "node" });
+    routed.length = 0;
+    client.requestHook = (op) => {
+      if (op === "watch_add") {
+        client.emit({ event: "exited", job_id: "job-1", outcome: { kind: "success" }, seq: 7 });
+      }
+    };
+    await policy.watchAdd("qa", "job-1", { condition: { kind: "terminal" } });
+    client.requestHook = undefined;
+    const exits = routed.filter((r) => r.details.event === "exited");
+    expect(exits.map((r) => r.agent).sort()).toEqual(["lead", "qa"]);
+    expect(policy.runningProcessCount()).toBe(0);
+  });
+
+  test("unknown watch event with no registration in flight is dropped, not routed to the owner", async () => {
+    const { client, policy, routed } = makePolicy();
+    await policy.launch("lead", { command: "node" });
+    routed.length = 0;
+    client.emit({ event: "watch_triggered", job_id: "job-1", watch_id: "watch-999", kind: "output", seq: 3 });
+    client.emit({ event: "exited", job_id: "job-999", outcome: { kind: "success" }, seq: 4 });
+    expect(routed).toHaveLength(0);
+    expect(policy.runningProcessCount()).toBe(1);
+  });
+
+  test("failed launch discards buffered events; a later launch gets no stale replay", async () => {
+    const { client, policy, routed } = makePolicy();
+    client.requestHook = (op) => {
+      if (op === "launch") {
+        client.emit({ event: "exited", job_id: "job-1", outcome: { kind: "success" }, seq: 1 });
+      }
+    };
+    client.launchError = new Error("spawn failed");
+    await expect(policy.launch("backend", { command: "true" })).rejects.toThrowError(/spawn failed/);
+    expect(routed).toHaveLength(0);
+    expect(policy.runningProcessCount()).toBe(0);
+
+    client.launchError = undefined;
+    client.requestHook = undefined;
+    const launched = await policy.launch("backend", { command: "true" });
+    expect(launched.state).toBe("running");
+    expect(policy.runningProcessCount()).toBe(1);
+    expect(routed).toHaveLength(0);
+  });
+
+  test("failed watch_add discards buffered watch events", async () => {
+    const { client, policy, routed } = makePolicy();
+    await policy.launch("lead", { command: "node" });
+    routed.length = 0;
+    client.requestHook = (op) => {
+      if (op === "watch_add") {
+        client.emit({
+          event: "watch_triggered",
+          job_id: "job-1",
+          watch_id: "watch-9",
+          kind: "output",
+          seq: 5,
+        });
+      }
+    };
+    client.watchAddError = new Error("watch quota exceeded");
+    await expect(
+      policy.watchAdd("qa", "job-1", { condition: { kind: "output", query: "x" } }),
+    ).rejects.toThrowError(/quota/);
+    expect(routed).toHaveLength(0);
+
+    client.watchAddError = undefined;
+    client.requestHook = undefined;
+    const added = await policy.watchAdd("qa", "job-1", { condition: { kind: "output", query: "x" } });
+    expect(added.watch_id).toBe("watch-9");
+    expect(routed).toHaveLength(0);
+  });
+
+  test("early-event buffers are capped per pending job", async () => {
+    const { client, policy, routed } = makePolicy();
+    client.requestHook = (op) => {
+      if (op === "launch") {
+        for (let i = 0; i < 300; i += 1) {
+          client.emit({ event: "possible_input", job_id: "job-1", kind: "prompt", excerpt: "?", seq: i + 1 });
+        }
+      }
+    };
+    await policy.launch("backend", { command: "node", mode: "pty", notify_mode: "adaptive" });
+    client.requestHook = undefined;
+    expect(routed.filter((r) => r.details.event === "possible_input")).toHaveLength(128);
+    expect(policy.runningProcessCount()).toBe(1);
+  });
+
+  test("launch settling after the launcher departed transfers session ownership to the coordinator", async () => {
+    const { client, policy, live } = makePolicy();
+    client.requestHook = (op) => {
+      if (op === "launch") live.delete("backend");
+    };
+    const launched = await policy.launch("backend", { command: "node" });
+    client.requestHook = undefined;
+    expect(launched.owner).toBe("lead");
+    expect(policy.getJob("job-1")?.owner).toBe("lead");
+    expect(policy.runningProcessCount()).toBe(1);
+  });
+
+  test("launch settling after the launcher departed stops agent-lifetime jobs", async () => {
+    const { client, policy, live } = makePolicy();
+    client.requestHook = (op) => {
+      if (op === "launch") live.delete("backend");
+    };
+    const launched = await policy.launch("backend", { command: "node", lifetime: "agent" });
+    client.requestHook = undefined;
+    expect(launched.state).toBe("stopping");
+    expect(policy.getJob("job-1")?.state).toBe("stopping");
+    expect(client.calls.some((c) => c.op === "stop")).toBe(true);
+  });
+
+  test("watch_add settling after the watcher departed drops the new watch", async () => {
+    const { client, policy, live, routed } = makePolicy();
+    await policy.launch("lead", { command: "node" });
+    routed.length = 0;
+    client.requestHook = (op) => {
+      if (op === "watch_add") {
+        live.delete("qa");
+        client.emit({
+          event: "watch_triggered",
+          job_id: "job-1",
+          watch_id: "watch-9",
+          kind: "output",
+          seq: 5,
+        });
+      }
+    };
+    await policy.watchAdd("qa", "job-1", { condition: { kind: "output", query: "x" } });
+    expect(client.calls.some((c) => c.op === "watch_remove")).toBe(true);
+    const listed = await policy.watchList("qa", "job-1");
+    expect(listed.watches).toEqual([]);
+    // The buffered trigger was routed to qa at replay, then migrated to
+    // the job owner by the departure cleanup.
+    expect(routed.some((r) => r.agent === "qa" && r.details.event === "watch_triggered")).toBe(true);
+    expect(routed.some((r) => r.agent === "lead" && r.details.event === "watch_triggered")).toBe(true);
+  });
+
+  test("crash discards buffered early events (nothing leaks across incarnations)", async () => {
+    const { client, policy, routed } = makePolicy();
+    await policy.launch("lead", { command: "node" });
+    routed.length = 0;
+    client.requestHook = (op) => {
+      if (op === "watch_add") {
+        client.emit({
+          event: "watch_triggered",
+          job_id: "job-1",
+          watch_id: "watch-9",
+          kind: "output",
+          seq: 5,
+        });
+        client.crash(new Error("supervisor exited unexpectedly"));
+      }
+    };
+    client.watchAddError = new Error("supervisor exited unexpectedly");
+    await expect(
+      policy.watchAdd("qa", "job-1", { condition: { kind: "output", query: "x" } }),
+    ).rejects.toThrowError();
+    client.requestHook = undefined;
+    client.watchAddError = undefined;
+    routed.length = 0;
+    const relaunched = await policy.launch("lead", { command: "node" });
+    expect(relaunched.job_id).toBe("job-1@2");
+    expect(routed).toHaveLength(0);
+    expect(policy.runningProcessCount()).toBe(1);
   });
 });

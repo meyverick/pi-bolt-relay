@@ -11,7 +11,11 @@
  *    and mutating calls on `messages`/`entries` host structures, and a
  *    runtime probe drives the built extension against a fake host with
  *    deep-frozen message/entry objects (any mutation attempt throws in
- *    strict-mode ESM and is caught as a failure). The authoritative
+ *    strict-mode ESM and is caught as a failure). The probe covers the
+ *    coordinator path and the inline `relay-worker` path (capability
+ *    declaration during factory execution, frozen entries through
+ *    `agent_before_settle`, frozen tool args through tool logging).
+ *    The authoritative
  *    in-vivo proof is the live `PI_CHECK_MESSAGES=1` pi-bolt run (7.2);
  *    this audit is the fast regression gate inside `bun run check`.
  *
@@ -432,6 +436,178 @@ async function runMutationProbe(distEntry: string): Promise<void> {
   }
 }
 
+type WorkerManagerProbeInstance = {
+  registerWorkerExtension: (pi: unknown, record: unknown, host: unknown) => void;
+};
+
+type WorkerManagerProbeCtor = new (deps: Record<string, unknown>) => WorkerManagerProbeInstance;
+
+/**
+ * Worker-path probe: instantiate the built WorkerManager, run the inline
+ * `relay-worker` factory exactly as a pi-bolt-style loader would (capability
+ * calls after the factory returns throw), then drive its handlers with
+ * deep-frozen entries/tool args. The worker extension declares
+ * messages-read-only, so pi-bolt will actually check it in worker sessions;
+ * this proves the declaration and that its handlers copy instead of mutate.
+ */
+async function runWorkerMutationProbe(distDir: string): Promise<void> {
+  const workersModule = (await import(pathToFileURL(join(distDir, "workers.js")).href)) as {
+    WorkerManager?: WorkerManagerProbeCtor;
+  };
+  const conversationsModule = (await import(pathToFileURL(join(distDir, "conversations.js")).href)) as {
+    ConversationStore?: new () => { sendMessage: (input: Record<string, unknown>) => unknown };
+  };
+  const actionLogModule = (await import(pathToFileURL(join(distDir, "action-log.js")).href)) as {
+    ActionLogStore?: new () => unknown;
+  };
+  if (
+    typeof workersModule.WorkerManager !== "function" ||
+    typeof conversationsModule.ConversationStore !== "function" ||
+    typeof actionLogModule.ActionLogStore !== "function"
+  ) {
+    violations.push(
+      "worker mutation probe: dist modules missing WorkerManager/ConversationStore/ActionLogStore",
+    );
+    return;
+  }
+  const conversations = new conversationsModule.ConversationStore();
+  conversations.sendMessage({ sender: "lead", to: ["backend"], body: "probe task", topic: "work" });
+
+  const handlers = new Map<string, ProbeHandler[]>();
+  const workerTools = new Map<string, unknown>();
+  const capabilityCalls: { caps: unknown; duringFactory: boolean }[] = [];
+  let factoryActive = false;
+  const fakeWorkerPi: Record<string, unknown> = {
+    registerCapabilities: (caps: unknown) => {
+      if (!factoryActive) {
+        throw new Error("registerCapabilities() called after the worker factory returned");
+      }
+      capabilityCalls.push({ caps, duringFactory: true });
+    },
+    registerTool: (tool: { name: string }) => {
+      workerTools.set(tool.name, tool);
+    },
+    on: (event: string, handler: ProbeHandler) => {
+      const list = handlers.get(event) ?? [];
+      list.push(handler);
+      handlers.set(event, list);
+      return () => undefined;
+    },
+  };
+
+  const manager = new workersModule.WorkerManager({
+    getContext: () => undefined,
+    conversations,
+    actionLog: new actionLogModule.ActionLogStore(),
+    foreground: { handle: "lead", name: "lead", role: "coordinator", skills: [] },
+    coordinatorActivity: () => "idle",
+    writeStderr: () => undefined,
+  });
+  if (typeof manager.registerWorkerExtension !== "function") {
+    violations.push(
+      "worker mutation probe: WorkerManager.registerWorkerExtension missing in dist/workers.js",
+    );
+    return;
+  }
+  const record: Record<string, unknown> = {
+    handle: "backend",
+    session: { isIdle: true, sendCustomMessage: async () => undefined },
+    coordinator: undefined,
+  };
+  const workerHost: Record<string, unknown> = {
+    spawnAgent: async () => {
+      throw new Error("workers cannot spawn");
+    },
+    despawnAgent: async () => {
+      throw new Error("workers cannot despawn");
+    },
+    listLiveAgents: () => [],
+  };
+
+  factoryActive = true;
+  try {
+    manager.registerWorkerExtension(fakeWorkerPi, record, workerHost);
+  } catch (error) {
+    violations.push(
+      `worker mutation probe: relay-worker factory threw: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  } finally {
+    factoryActive = false;
+  }
+  const declared = capabilityCalls[0];
+  if (
+    capabilityCalls.length !== 1 ||
+    declared === undefined ||
+    declared.duringFactory !== true ||
+    JSON.stringify(declared.caps) !== JSON.stringify({ messagesReadOnly: true })
+  ) {
+    violations.push(
+      "worker mutation probe: relay-worker factory did not declare messagesReadOnly during factory execution",
+    );
+  }
+
+  for (const handler of handlers.get("session_start") ?? []) {
+    await handler({ type: "session_start", reason: "startup" }, {});
+  }
+  if (workerTools.size === 0) {
+    violations.push("worker mutation probe: session_start registered no worker tools; probe inconclusive");
+    return;
+  }
+
+  const frozenEntries = [
+    { type: "message", id: "worker-probe-entry", message: { role: "user", content: "probe", timestamp: 4 } },
+  ];
+  deepFreeze(frozenEntries);
+  const entriesSnapshot = JSON.stringify(frozenEntries);
+  let settleThrew = false;
+  try {
+    for (const handler of handlers.get("agent_before_settle") ?? []) {
+      const result = await handler({ entries: frozenEntries }, {});
+      if (
+        result !== undefined &&
+        typeof result === "object" &&
+        result !== null &&
+        "entries" in result &&
+        (result as { entries: unknown }).entries === frozenEntries
+      ) {
+        violations.push(
+          "worker mutation probe: agent_before_settle returned the host entries array itself (must copy)",
+        );
+      }
+    }
+  } catch (error) {
+    settleThrew = true;
+    violations.push(
+      `worker mutation probe: agent_before_settle threw against deep-frozen entries: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (JSON.stringify(frozenEntries) !== entriesSnapshot) {
+    violations.push("worker mutation probe: agent_before_settle mutated host entries");
+  } else if (!settleThrew) {
+    notes.push("worker mutation probe: frozen entries unchanged through worker agent_before_settle");
+  }
+
+  const frozenArgs: Record<string, unknown> = { command: "probe" };
+  deepFreeze(frozenArgs);
+  const argsSnapshot = JSON.stringify(frozenArgs);
+  try {
+    for (const handler of handlers.get("tool_execution_start") ?? []) {
+      await handler({ toolCallId: "worker-probe-1", toolName: "bash", args: frozenArgs }, {});
+    }
+  } catch (error) {
+    violations.push(
+      `worker mutation probe: tool_execution_start threw against frozen args: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (JSON.stringify(frozenArgs) !== argsSnapshot) {
+    violations.push("worker mutation probe: tool_execution_start mutated tool args");
+  }
+
+  for (const handler of handlers.get("session_shutdown") ?? []) {
+    await handler({ type: "session_shutdown", reason: "quit" }, {});
+  }
+}
+
 async function main(): Promise<void> {
   const failures: string[] = [];
   const report = (label: string, ok: boolean, detail: string): void => {
@@ -502,17 +678,18 @@ async function main(): Promise<void> {
       : `${sourceViolations.length} violation(s) listed below`,
   );
 
-  // Runtime frozen-message probe against the built entrypoint.
+  // Runtime frozen-message probes against the built entrypoint and worker.
   const distEntry = join(distDir, "index.js");
   if (existsSync(distEntry)) {
     const before = violations.length;
     await runMutationProbe(distEntry);
+    await runWorkerMutationProbe(distDir);
     const probeViolations = violations.slice(before);
     report(
       "runtime mutation probe",
       probeViolations.length === 0,
       probeViolations.length === 0
-        ? "deep-frozen host messages/entries unchanged through before_agent_start and agent_before_settle"
+        ? "deep-frozen host messages/entries unchanged through coordinator and worker handlers; relay-worker declares messagesReadOnly during factory execution"
         : `${probeViolations.length} violation(s) listed below`,
     );
   } else {

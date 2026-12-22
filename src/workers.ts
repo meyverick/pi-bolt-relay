@@ -64,6 +64,8 @@ export type WorkerManagerDeps = {
   readonly foreground: RelayForegroundInfo;
   /** Coordinator-side delivery hook (action log + coordinator wakeup). */
   readonly onMessageDelivered?: (info: RelayMessageDeliveredInfo) => void;
+  /** Live coordinator activity reported to workers as @lead's activity. */
+  readonly coordinatorActivity?: () => "idle" | "working";
   readonly onStateChange?: () => void;
   /** Process-policy seam: job lists for despawn results. Defaults to empty lists. */
   readonly onWorkerGone?: (handle: string) => Promise<WorkerGoneResult>;
@@ -446,6 +448,19 @@ export class WorkerManager implements RelayWorkerHost {
   }
 
   private registerWorkerExtension(pi: ExtensionAPI, record: WorkerRecord, workerHost: RelayWorkerHost): void {
+    // Declared synchronously while the factory runs, mirroring
+    // src/index.ts: pi-bolt treats an inline extension as
+    // messages-read-only only when it is built in or declares the
+    // capability during factory execution, so without this every
+    // worker session would run with the request cache off. The npm
+    // 1.10.0 type surface predates the method, hence the structural
+    // check. The handlers below honor the declaration: they never
+    // mutate host message/entry objects (agent_before_settle returns
+    // a fresh entries array; tool logging only reads args).
+    const capabilitiesHost = pi as ExtensionAPI & {
+      registerCapabilities?: (capabilities: { messagesReadOnly?: boolean }) => void;
+    };
+    capabilitiesHost.registerCapabilities?.({ messagesReadOnly: true });
     const handle = record.handle;
     pi.on("session_start", () => {
       const session = record.session;
@@ -473,7 +488,7 @@ export class WorkerManager implements RelayWorkerHost {
         conversations: this.deps.conversations,
         actionLog: this.deps.actionLog,
         workerHost,
-        coordinatorActivity: () => "idle",
+        coordinatorActivity: () => this.deps.coordinatorActivity?.() ?? "idle",
         onMessageDelivered: (info) => this.handleWorkerMessageDelivered(record, info),
       });
       if (this.deps.processPolicy && this.deps.processGateOpen?.() === true) {

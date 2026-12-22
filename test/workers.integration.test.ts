@@ -19,9 +19,10 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { ActionLogStore } from "../src/action-log.ts";
 import { ConversationStore } from "../src/conversations.ts";
+import { RelayController } from "../src/controller.ts";
 import relayExtension from "../src/index.ts";
-import { WorkerManager, type RelayWorkerBundle } from "../src/workers.ts";
-import { cleanupTempDirs, makeFakeCtx, makeTempDir } from "./fakes.ts";
+import { WorkerManager, type RelayWorkerBundle, type SdkModule } from "../src/workers.ts";
+import { cleanupTempDirs, executeTool, makeFakeCtx, makeFakePi, makeTempDir, payloadOf } from "./fakes.ts";
 
 const TEST_TIMEOUT_MS = 60_000;
 
@@ -701,6 +702,226 @@ describe("spec scenario: trusted skill tiers (W2c)", () => {
         expect(captured[1]).not.toContain("db-migrate");
       } finally {
         await manager.disposeAll();
+        workerFaux.unregister();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe("audit A1: relay-worker capability declaration", () => {
+  test(
+    "inline worker factory declares messagesReadOnly during factory execution",
+    async () => {
+      const project = makeTempDir("pi-bolt-relay-a1-project-");
+      const agentDir = makeTempDir("pi-bolt-relay-a1-agent-");
+      const sessionDir = makeTempDir("pi-bolt-relay-a1-sessions-");
+      writePersona(project, "backend", ["  thinking: off"], "BACKEND_BODY");
+
+      // Fake SDK loader mimicking pi-bolt's inline-extension loading:
+      // registerCapabilities after the factory returns throws.
+      let factoryActive = false;
+      const factoryNames: string[] = [];
+      const capabilityCalls: { caps: unknown; duringFactory: boolean }[] = [];
+      const workerPi = {
+        registerCapabilities(caps: unknown): void {
+          if (!factoryActive) {
+            throw new Error("registerCapabilities() called after the factory returned");
+          }
+          capabilityCalls.push({ caps, duringFactory: true });
+        },
+        on(): () => undefined {
+          return () => undefined;
+        },
+        registerTool(): void {},
+      };
+      const fakeSession = {
+        isIdle: true,
+        model: undefined,
+        bindExtensions: async (): Promise<void> => {},
+        subscribe: (): (() => void) => () => undefined,
+        abort: async (): Promise<void> => {},
+        dispose: (): void => {},
+        sendCustomMessage: async (): Promise<void> => {},
+        extensionRunner: { emit: async (): Promise<void> => {} },
+      };
+      const fakeSessionManager = { getSessionFile: () => join(sessionDir, "backend.jsonl") };
+      class FakeDefaultResourceLoader {
+        private readonly options: { extensionFactories?: readonly unknown[] };
+
+        constructor(options: { extensionFactories?: readonly unknown[] }) {
+          this.options = options;
+        }
+
+        async reload(): Promise<void> {
+          const factories = (this.options.extensionFactories ?? []) as readonly {
+            readonly name: string;
+            readonly factory: (pi: unknown) => unknown;
+          }[];
+          for (const entry of factories) {
+            factoryNames.push(entry.name);
+            factoryActive = true;
+            try {
+              entry.factory(workerPi);
+            } finally {
+              factoryActive = false;
+            }
+          }
+        }
+      }
+      const fakeSdk = {
+        DefaultResourceLoader: FakeDefaultResourceLoader,
+        SessionManager: {
+          create: () => fakeSessionManager,
+          inMemory: () => fakeSessionManager,
+        },
+        createAgentSession: async () => ({ session: fakeSession }),
+        getAgentDir: () => agentDir,
+      };
+      const fakeBundle = { modelRuntime: {}, settingsManager: {}, agentDir } as unknown as RelayWorkerBundle;
+      const parentFile = join(sessionDir, "coordinator.jsonl");
+      const { ctx } = makeFakeCtx(project, { trusted: true, sessionFile: parentFile });
+      const manager = new WorkerManager({
+        getContext: () => ctx,
+        conversations: new ConversationStore(),
+        actionLog: new ActionLogStore(),
+        foreground: { handle: "lead", name: "lead", role: "coordinator", skills: [] },
+        bundle: fakeBundle,
+        loadSdk: async () => fakeSdk as unknown as SdkModule,
+        writeStderr: () => undefined,
+      });
+
+      try {
+        await manager.spawnAgent("backend");
+        expect(factoryNames).toEqual(["relay-worker"]);
+        expect(capabilityCalls).toEqual([{ caps: { messagesReadOnly: true }, duringFactory: true }]);
+        expect(manager.activeCount).toBe(1);
+      } finally {
+        await manager.disposeAll();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe("audit A2: coordinator activity reported to workers", () => {
+  test(
+    "worker relay_list_live_agents sees @lead working then idle through the real SDK worker path",
+    async () => {
+      const project = makeTempDir("pi-bolt-relay-a2-project-");
+      const agentDir = makeTempDir("pi-bolt-relay-a2-agent-");
+      const sessionDir = makeTempDir("pi-bolt-relay-a2-sessions-");
+      writeFauxAgentDir(agentDir, [{ id: "faux-worker", api: "faux-worker-api" }]);
+      setAgentDirEnv(agentDir);
+      writePersona(project, "backend", ["  model: faux-worker/faux-1", "  thinking: off"], "BACKEND_BODY");
+
+      const workerFaux = registerFauxProvider({
+        api: "faux-worker-api",
+        provider: "faux-worker",
+        models: [{ id: "faux-1", reasoning: false }],
+      });
+      workerFaux.setResponses([
+        fauxAssistantMessage([fauxToolCall("relay_list_live_agents", {})]),
+        fauxAssistantMessage("first"),
+        fauxAssistantMessage([fauxToolCall("relay_list_live_agents", {})]),
+        fauxAssistantMessage("second"),
+      ]);
+
+      const modelRuntime = await ModelRuntime.create({
+        authPath: join(agentDir, "auth.json"),
+        modelsPath: join(agentDir, "models.json"),
+      });
+      const bundle: RelayWorkerBundle = {
+        modelRuntime,
+        settingsManager: SettingsManager.create(project, agentDir, { projectTrusted: true }),
+        agentDir,
+      };
+      const parentFile = join(sessionDir, "coordinator.jsonl");
+      const fake = makeFakePi({ relay: true });
+      const { ctx } = makeFakeCtx(project, { trusted: true, sessionFile: parentFile });
+      const ctxWithSessions = {
+        ...ctx,
+        sessionManager: {
+          getBranch: () => [],
+          getSessionFile: () => parentFile,
+          getSessionDir: () => sessionDir,
+        },
+        cwd: project,
+        isProjectTrusted: () => true,
+        model: modelRuntime.getModel("faux-worker", "faux-1"),
+      };
+      const workerCtx = ctxWithSessions as unknown as typeof ctx;
+      const stderrLines: string[] = [];
+      const controller = new RelayController(fake.pi, {
+        workerBundle: bundle,
+        writeStderr: (text) => stderrLines.push(text),
+      });
+
+      const leadActivities = (sessionFile: string): string[] => {
+        try {
+          return readJsonLines(sessionFile).flatMap((entry) => {
+            const message = entry.message as
+              | { role?: string; toolName?: string; content?: { type?: string; text?: string }[] }
+              | undefined;
+            if (message?.role !== "toolResult" || message.toolName !== "relay_list_live_agents") return [];
+            const text = message.content?.[0]?.text;
+            if (!text) return [];
+            const payload = JSON.parse(text) as {
+              agents?: readonly { handle: string; activity: string }[];
+            };
+            const lead = payload.agents?.find((agent) => agent.handle === "lead");
+            return lead !== undefined ? [lead.activity] : [];
+          });
+        } catch {
+          return [];
+        }
+      };
+
+      try {
+        await controller.activate(workerCtx, "startup");
+        expect(controller.isActive).toBe(true);
+
+        controller.onBeforeAgentStart(
+          {
+            messageType: "user",
+            systemPromptOptions: { contextFiles: [] },
+          } as unknown as Parameters<RelayController["onBeforeAgentStart"]>[0],
+          workerCtx,
+        );
+        const spawned = payloadOf(
+          await executeTool(fake, "relay_spawn_agent", { slug: "backend" }, workerCtx),
+        );
+        expect(spawned.handle).toBe("backend");
+        const sessionFile = spawned.sessionFile as string;
+        expect(sessionFile).toBeDefined();
+
+        await executeTool(
+          fake,
+          "relay_send_message",
+          { conversation: "work", to: ["backend"], body: "first check" },
+          workerCtx,
+        );
+        await waitForCondition(
+          "first worker list_live_agents result",
+          () => leadActivities(sessionFile).length >= 1,
+        );
+        expect(leadActivities(sessionFile)).toEqual(["working"]);
+
+        controller.onAgentSettled(false, workerCtx);
+        await executeTool(
+          fake,
+          "relay_send_message",
+          { conversation: "work", to: ["backend"], body: "second check" },
+          workerCtx,
+        );
+        await waitForCondition(
+          "second worker list_live_agents result",
+          () => leadActivities(sessionFile).length >= 2,
+        );
+        expect(leadActivities(sessionFile)).toEqual(["working", "idle"]);
+        expect(stderrLines.join("\n")).not.toContain("extension error");
+      } finally {
+        await controller.dispose();
         workerFaux.unregister();
       }
     },

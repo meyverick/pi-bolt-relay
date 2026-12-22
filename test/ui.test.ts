@@ -11,6 +11,7 @@ import {
   registerRelayRenderers,
   registerRelayUi,
 } from "../src/ui.ts";
+import type { SidecarClient, SidecarEvent } from "../src/sidecar-client.ts";
 import type { RelayLiveAgent, RelayWorkerHost } from "../src/tools-relay.ts";
 import { cleanupTempDirs, makeFakeCtx, makeFakePi, makeTempDir } from "./fakes.ts";
 
@@ -32,7 +33,53 @@ function fakeHost(): RelayWorkerHost & { live: Map<string, RelayLiveAgent> } {
   };
 }
 
-async function activatedController(options: { trusted?: boolean; withWorker?: boolean } = {}) {
+class StubSidecar {
+  handler: ((event: SidecarEvent) => void) | undefined;
+  crashHandler: ((error: Error) => void) | undefined;
+  nextJob = 0;
+
+  setEventHandler(handler: (event: SidecarEvent) => void): void {
+    this.handler = handler;
+  }
+
+  setCrashHandler(handler: (error: Error) => void): void {
+    this.crashHandler = handler;
+  }
+
+  get isRunning(): boolean {
+    return true;
+  }
+
+  async dispose(): Promise<void> {}
+
+  async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+    if (op === "launch") {
+      this.nextJob += 1;
+      return {
+        job_id: `job-${this.nextJob}`,
+        mode: params.mode ?? "pipe",
+        state: "running",
+        revision: 0,
+        watches: [],
+      } as T;
+    }
+    if (op === "stop") return { job_id: params.job_id, state: "stopping" } as T;
+    if (op === "list_jobs") return { jobs: [] } as T;
+    return {} as T;
+  }
+
+  emit(event: SidecarEvent): void {
+    this.handler?.(event);
+  }
+
+  crash(error: Error): void {
+    this.crashHandler?.(error);
+  }
+}
+
+async function activatedController(
+  options: { trusted?: boolean; withWorker?: boolean; sidecarClient?: SidecarClient; withUi?: boolean } = {},
+) {
   const cwd = makeTempDir();
   const backendDir = join(cwd, ".agents", "backend");
   mkdirSync(backendDir, { recursive: true });
@@ -46,10 +93,19 @@ async function activatedController(options: { trusted?: boolean; withWorker?: bo
   if (options.withWorker) {
     host.live.set("backend", { handle: "backend", role: "worker", activity: "working" });
   }
-  const controller = new RelayController(fake.pi, { workerHost: host });
+  let uiHandle: { refreshFooter(): void } | undefined;
+  const controller = new RelayController(fake.pi, {
+    workerHost: host,
+    ...(options.sidecarClient !== undefined ? { sidecarClient: options.sidecarClient } : {}),
+    onStateChange: () => uiHandle?.refreshFooter(),
+  });
   const fakeCtx = makeFakeCtx(cwd, { trusted: options.trusted ?? true });
   await controller.activate(fakeCtx.ctx, "startup");
-  return { cwd, fake, host, controller, ctx: fakeCtx.ctx, fakeCtx };
+  if (options.withUi === true) {
+    uiHandle = registerRelayUi(fake.pi, controller);
+    uiHandle.refreshFooter();
+  }
+  return { cwd, fake, host, controller, ctx: fakeCtx.ctx, fakeCtx, ui: uiHandle };
 }
 
 afterEach(() => {
@@ -59,6 +115,9 @@ afterEach(() => {
 describe("relay footer and status lines", () => {
   test("formatRelayFooterStatus hides when idle-empty and summarizes otherwise", () => {
     expect(formatRelayFooterStatus({ activeWorkers: 0, workingWorkers: 0, unreadTotal: 0 })).toBeUndefined();
+    expect(
+      formatRelayFooterStatus({ activeWorkers: 0, workingWorkers: 0, unreadTotal: 0, runningProcesses: 0 }),
+    ).toBeUndefined();
     expect(formatRelayFooterStatus({ activeWorkers: 1, workingWorkers: 1, unreadTotal: 2 })).toBe(
       "relay: 1 agent (1 working) | 2 unread",
     );
@@ -67,12 +126,25 @@ describe("relay footer and status lines", () => {
     );
   });
 
+  test("formatRelayFooterStatus shows running processes and stays visible on processes alone (A3)", () => {
+    expect(
+      formatRelayFooterStatus({ activeWorkers: 0, workingWorkers: 0, unreadTotal: 0, runningProcesses: 1 }),
+    ).toBe("relay: 0 agents | 0 unread | 1 process");
+    expect(
+      formatRelayFooterStatus({ activeWorkers: 0, workingWorkers: 0, unreadTotal: 0, runningProcesses: 3 }),
+    ).toBe("relay: 0 agents | 0 unread | 3 processes");
+    expect(
+      formatRelayFooterStatus({ activeWorkers: 1, workingWorkers: 0, unreadTotal: 2, runningProcesses: 2 }),
+    ).toBe("relay: 1 agent | 2 unread | 2 processes");
+  });
+
   test("buildStatusLines returns frozen lines describing supervision honestly", () => {
     const lines = buildStatusLines(
       {
         activeWorkers: 1,
         workingWorkers: 0,
         unreadTotal: 0,
+        runningProcesses: 2,
         supervisionAuthorized: true,
         supervisionActive: false,
       },
@@ -81,6 +153,7 @@ describe("relay footer and status lines", () => {
     expect(Object.isFrozen(lines)).toBe(true);
     expect(lines.join("\n")).toContain("@lead");
     expect(lines.join("\n")).toContain("@backend");
+    expect(lines.join("\n")).toContain("Running processes: 2");
     expect(lines.join("\n")).toContain("supervisor starts on first launch");
   });
 });
@@ -180,6 +253,46 @@ describe("/relay command", () => {
     const cmdCtx = makeFakeCtx(controller.contextSnapshot?.cwd ?? "", { mode: "tui" });
     await command.handler("status", cmdCtx.ctx);
     expect(cmdCtx.notifications.some((n) => n.message.includes("@backend"))).toBe(true);
+  });
+
+  test("footer refreshes on process launch, stop, exit, and supervisor crash (A3)", async () => {
+    const stub = new StubSidecar();
+    const { controller, fakeCtx, ui } = await activatedController({
+      sidecarClient: stub as unknown as SidecarClient,
+      withUi: true,
+    });
+    if (ui === undefined) throw new Error("ui handle missing");
+    const policy = controller.processPolicyRef;
+    if (policy === undefined) throw new Error("process policy missing");
+    const lastStatus = (): string | undefined => fakeCtx.statuses[fakeCtx.statuses.length - 1]?.text;
+
+    try {
+      expect(controller.runningProcessCount).toBe(0);
+      expect(lastStatus()).toBeUndefined();
+
+      const launched = await policy.launch("lead", { command: "sleep" });
+      expect(controller.runningProcessCount).toBe(1);
+      expect(lastStatus()).toBe("relay: 0 agents | 0 unread | 1 process");
+
+      await policy.stop(launched.job_id);
+      // Stopping jobs still count, and the stop refreshed the footer.
+      expect(controller.runningProcessCount).toBe(1);
+      expect(lastStatus()).toBe("relay: 0 agents | 0 unread | 1 process");
+
+      stub.emit({ event: "exited", job_id: launched.job_id, outcome: { kind: "success" }, seq: 2 });
+      expect(controller.runningProcessCount).toBe(0);
+      expect(lastStatus()).toBeUndefined();
+
+      await policy.launch("lead", { command: "sleep" });
+      expect(controller.runningProcessCount).toBe(1);
+      expect(lastStatus()).toBe("relay: 0 agents | 0 unread | 1 process");
+
+      stub.crash(new Error("supervisor exited unexpectedly"));
+      expect(controller.runningProcessCount).toBe(0);
+      expect(lastStatus()).toBeUndefined();
+    } finally {
+      await controller.dispose();
+    }
   });
 
   test("processes lists real jobs when authorized and honestly reports inactive otherwise", async () => {

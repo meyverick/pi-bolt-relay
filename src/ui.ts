@@ -23,6 +23,8 @@ export type RelayUiState = {
   readonly activeWorkers: number;
   readonly workingWorkers: number;
   readonly unreadTotal: number;
+  /** Running + stopping supervised jobs; keeps the footer visible on its own. */
+  readonly runningProcesses?: number;
   readonly supervisionAuthorized: boolean;
   readonly supervisionActive: boolean;
 };
@@ -31,13 +33,17 @@ export function formatRelayFooterStatus(state: {
   readonly activeWorkers: number;
   readonly workingWorkers: number;
   readonly unreadTotal: number;
+  readonly runningProcesses?: number;
 }): string | undefined {
-  if (state.activeWorkers === 0 && state.unreadTotal === 0) {
+  const runningProcesses = state.runningProcesses ?? 0;
+  if (state.activeWorkers === 0 && state.unreadTotal === 0 && runningProcesses === 0) {
     return undefined;
   }
   const workerLabel = `${state.activeWorkers} ${state.activeWorkers === 1 ? "agent" : "agents"}`;
   const workingPart = state.workingWorkers > 0 ? ` (${state.workingWorkers} working)` : "";
-  return `relay: ${workerLabel}${workingPart} | ${state.unreadTotal} unread`;
+  const processPart =
+    runningProcesses > 0 ? ` | ${runningProcesses} ${runningProcesses === 1 ? "process" : "processes"}` : "";
+  return `relay: ${workerLabel}${workingPart} | ${state.unreadTotal} unread${processPart}`;
 }
 
 export function buildStatusLines(state: RelayUiState, workerHandles: readonly string[]): readonly string[] {
@@ -51,6 +57,10 @@ export function buildStatusLines(state: RelayUiState, workerHandles: readonly st
     lines.push(`Workers (${workerHandles.length}): ${workerHandles.map((h) => `@${h}`).join(", ")}`);
   }
   lines.push(`Unread for @${FOREGROUND_HANDLE}: ${state.unreadTotal}`);
+  const runningProcesses = state.runningProcesses ?? 0;
+  if (runningProcesses > 0) {
+    lines.push(`Running processes: ${runningProcesses}`);
+  }
   return Object.freeze(lines);
 }
 
@@ -107,6 +117,7 @@ export function registerRelayUi(pi: ExtensionAPI, controller: RelayController): 
       activeWorkers: live.length,
       workingWorkers: live.filter((a) => a.activity === "working").length,
       unreadTotal: controller.conversationStore?.getUnreadTotal(FOREGROUND_HANDLE) ?? 0,
+      runningProcesses: controller.runningProcessCount,
       supervisionAuthorized: controller.processSupervisionAuthorized,
       supervisionActive: controller.processSupervisionActive,
     };

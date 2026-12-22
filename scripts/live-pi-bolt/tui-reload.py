@@ -51,8 +51,17 @@ result = {
     "sleepGoneAfterReload": False,
     "supervisorAfterRelaunch": [],
     "exitedCleanly": False,
+    "footerProcessSeen": False,
+    "footerProcessText": "",
     "errors": [],
 }
+
+# /relay footer status (ui.ts formatRelayFooterStatus), e.g.
+# "relay: 1 agent | 0 unread | 1 process". The process segment only
+# appears while at least one supervised job is running.
+FOOTER_PROCESS_RE = re.compile(
+        r"relay: \d+ agents?(?: \(\d+ working\))? \| \d+ unread \| [1-9]\d* process"
+)
 
 raw = open(RAW_LOG, "wb", buffering=0)
 buf = b""
@@ -190,6 +199,22 @@ try:
     log(f"supervisor before: {result['supervisorBefore']} sleep30 before: {result['sleepBefore']}")
     if not result["supervisorBefore"] or not result["sleepBefore"]:
         raise RuntimeError("expected live supervisor and sleep 30 before reload")
+
+    # The footer may already have rendered the process count at
+    # launch (before the setup flag was seen), and unchanged footer
+    # lines are not repainted, so search the whole captured stream
+    # first and only wait for a repaint if it has not appeared yet.
+    footer_match = FOOTER_PROCESS_RE.search(stripped(buf))
+    if not footer_match:
+        drain_until(
+            lambda t: FOOTER_PROCESS_RE.search(t) is not None,
+            30,
+            "footer shows running process count",
+        )
+        footer_match = FOOTER_PROCESS_RE.search(stripped(buf))
+    result["footerProcessSeen"] = footer_match is not None
+    result["footerProcessText"] = footer_match.group(0) if footer_match else ""
+    log(f"footer process segment: seen={result['footerProcessSeen']} text={result['footerProcessText']!r}")
 
     send("/reload\r")
     result["reloadBannerSeen"] = drain_until(

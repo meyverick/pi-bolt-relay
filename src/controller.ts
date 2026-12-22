@@ -146,6 +146,11 @@ export class RelayController {
     return this.processPolicy;
   }
 
+  /** Running + stopping supervised jobs, for the `/relay` footer. */
+  get runningProcessCount(): number {
+    return this.processPolicy?.runningProcessCount() ?? 0;
+  }
+
   async listProcessJobs(): Promise<Record<string, unknown>[]> {
     if (!this.processPolicy) return [];
     return this.processPolicy.listJobs();
@@ -157,6 +162,7 @@ export class RelayController {
   }
 
   private routeProcessEvent(item: PendingProcessEvent): void {
+    this.emitStateChange();
     const external = {
       id: item.id,
       content: item.text,
@@ -345,6 +351,7 @@ export class RelayController {
           this.processSupervisionAuthorizedFlag && (this.lastCtx?.isProjectTrusted() ?? false),
         isLiveParticipant: (handle) => this.isLiveParticipant(handle),
         onProcessEvent: (item) => this.routeProcessEvent(item),
+        onStateChange: () => this.emitStateChange(),
       });
     }
 
@@ -358,6 +365,7 @@ export class RelayController {
         foreground,
         onMessageDelivered: (info) => this.handleMessageDelivered(info),
         onStateChange: () => this.emitStateChange(),
+        coordinatorActivity: () => this.activity,
         ...(this.processPolicy
           ? {
               processPolicy: this.processPolicy,

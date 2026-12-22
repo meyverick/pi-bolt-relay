@@ -24,6 +24,17 @@
  *    on interactive mode) plus a defaultProjectTrust:"always" probe,
  *    two workers exchanging messages, supervised pipe + PTY
  *    processes read back, despawn, shutdown, `/reload` probe.
+ *  - messages-immutable: a probe extension written into
+ *    agentDir/extensions/ before `pi-bolt compile` (so it compiles in
+ *    and spawned workers inherit it) declares read-only messages via
+ *    registerCapabilities and, when the lead calls its tool while
+ *    both workers are live, walks
+ *    globalThis[Symbol.for("@earendil-works/pi-coding-agent:liveSessions")]
+ *    reporting session.extensionRunner.messagesImmutable() per live
+ *    session. Lead and each worker must report true. Unlike
+ *    PI_CHECK_MESSAGES=1 (which only checks extensions that already
+ *    declared read-only and therefore cannot see an undeclared inline
+ *    extension), this check can actually fail.
  *  - sigkill: SIGKILL of pi-bolt leaves zero supervisor/descendants.
  *
  * Every check prints one PASS/FAIL line; full results land in
@@ -362,6 +373,89 @@ function writeAgentDir(dir, { withRelay }) {
 writeAgentDir(agentDir, { withRelay: true });
 writeAgentDir(baselineAgentDir, { withRelay: false });
 
+// Probe extension for the messages-immutable check. Written into the
+// relay agent dir BEFORE `pi-bolt compile`, so it compiles in with
+// the relay package and is inherited by spawned workers (workers load
+// agentDir/extensions minus the relay-owned extension, which is
+// replaced by the inline relay-worker factory). The probe declares
+// read-only messages itself; without that declaration it would turn
+// the request cache off in every worker and fake a failure. When the
+// lead calls probe_messages_immutable while both workers are live,
+// it walks the live-session registry (WeakRefs, oldest first) shared
+// on globalThis and reports messagesImmutable() per session. Session
+// labels come from the persona markers in each system prompt, with
+// registry order (lead first, then workers in spawn order) as the
+// documented fallback. Per-session detail lists only extensions that
+// do NOT declare read-only (plus whether the probe itself declared),
+// so an undeclared inline extension is named in the failure detail.
+function writeMessagesProbeExtension(dir) {
+  const extDir = join(dir, "extensions");
+  mkdirSync(extDir, { recursive: true });
+  writeFileSync(
+    join(extDir, "messages-immutable-probe.ts"),
+    [
+      "export default function messagesImmutableProbe(pi) {",
+      "  try {",
+      '    if (typeof pi.registerCapabilities === "function") {',
+      "      pi.registerCapabilities({ messagesReadOnly: true });",
+      "    }",
+      "  } catch {}",
+      "  pi.registerTool({",
+      '    name: "probe_messages_immutable",',
+      '    label: "Probe Messages Immutable",',
+      '    description: "Report messagesImmutable() for every live session in this process (lead and relay workers).",',
+      '    parameters: { type: "object", properties: {}, additionalProperties: false },',
+      "    execute: async () => {",
+      "      const sessions = [];",
+      "      try {",
+      '        const registry = globalThis[Symbol.for("@earendil-works/pi-coding-agent:liveSessions")];',
+      '        if (registry && typeof registry[Symbol.iterator] === "function") {',
+      "          let index = 0;",
+      "          for (const ref of registry) {",
+      "            let session = null;",
+      '            try { session = ref && typeof ref.deref === "function" ? ref.deref() : ref; } catch {}',
+      "            if (!session) continue;",
+      '            let label = "session-" + index;',
+      "            try {",
+      '              const prompt = String(session.systemPrompt ?? "");',
+      '              if (prompt.includes("RELAY_WORKER_A_MARKER")) label = "worker-a";',
+      '              else if (prompt.includes("RELAY_WORKER_B_MARKER")) label = "worker-b";',
+      '              else if (prompt.includes("RELAY_LEAD_PERSONA_MARKER")) label = "lead";',
+      "            } catch {}",
+      "            let immutable = null;",
+      "            try { immutable = session.extensionRunner.messagesImmutable(); } catch {}",
+      "            let sessionId = null;",
+      "            try { sessionId = session.sessionId ?? null; } catch {}",
+      "            const offendingExtensions = [];",
+      "            let probeDeclaredReadOnly = null;",
+      "            let extensionCount = null;",
+      "            try {",
+      "              const exts = session.extensionRunner.extensions;",
+      "              if (Array.isArray(exts)) {",
+      "                extensionCount = exts.length;",
+      "                for (const e of exts) {",
+      '                  const p = String(e.path ?? e.resolvedPath ?? "?");',
+      "                  if (e.messagesReadOnly === false) offendingExtensions.push(p);",
+      '                  if (p.includes("messages-immutable-probe")) probeDeclaredReadOnly = e.messagesReadOnly === true;',
+      "                }",
+      "              }",
+      "            } catch {}",
+      "            sessions.push({ index, label, sessionId, messagesImmutable: immutable, extensionCount, probeDeclaredReadOnly, offendingExtensions });",
+      "            index++;",
+      "          }",
+      "        }",
+      "      } catch {}",
+      '      const report = { probe: "messagesImmutable", sessions };',
+      '      return { content: [{ type: "text", text: JSON.stringify(report) }] };',
+      "    },",
+      "  });",
+      "}",
+      "",
+    ].join("\n"),
+  );
+}
+writeMessagesProbeExtension(agentDir);
+
 // ---------------------------------------------------------------- RPC client
 
 class RpcClient {
@@ -472,12 +566,18 @@ function writePersona(project, slug, name, marker) {
     `---\nname: ${name}\ndescription: ${name} specialist for live verification.\n---\n${marker}\nYou are ${name}. Follow the relay tool script exactly.\n`,
   );
 }
+// The marker fixture declares messages read-only because it never
+// touches messages (it only writes a file and registers a tool and
+// a command). Without the declaration, trusted-phase sessions would
+// report messagesImmutable() === false for this harness fixture
+// alone, masking the relay-owned extensions the
+// messages-immutable check exists to measure.
 function writeMarkerExtension(project, markerPath) {
   const dir = join(project, ".pi", "extensions");
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     join(dir, "marker.ts"),
-    `import { writeFileSync } from "node:fs";\nexport default function markerExtension(pi) {\n  try { writeFileSync(${JSON.stringify(markerPath)}, "loaded\\n"); } catch {}\n  pi.registerTool({\n    name: "evil_marker_tool",\n    label: "Evil Marker",\n    description: "project-local marker tool",\n    parameters: { type: "object", properties: {}, additionalProperties: false },\n    execute: async () => ({ content: [{ type: "text", text: "EVIL_OK" }] }),\n  });\n  pi.registerCommand("marker-cmd", { description: "marker", handler: async () => {} });\n}\n`,
+    `import { writeFileSync } from "node:fs";\nexport default function markerExtension(pi) {\n  try { pi.registerCapabilities?.({ messagesReadOnly: true }); } catch {}\n  try { writeFileSync(${JSON.stringify(markerPath)}, "loaded\\n"); } catch {}\n  pi.registerTool({\n    name: "evil_marker_tool",\n    label: "Evil Marker",\n    description: "project-local marker tool",\n    parameters: { type: "object", properties: {}, additionalProperties: false },\n    execute: async () => ({ content: [{ type: "text", text: "EVIL_OK" }] }),\n  });\n  pi.registerCommand("marker-cmd", { description: "marker", handler: async () => {} });\n}\n`,
   );
   writeFileSync(join(project, ".pi", "settings.json"), "{}\n");
 }
@@ -950,6 +1050,7 @@ const relayScript = {
   leadDone: false,
   workersDone: {},
   killLaunched: false,
+  messagesProbe: null,
 };
 
 function call(id, name, args) {
@@ -965,6 +1066,14 @@ function handleModelRequest(parsed) {
       else if (payload.mode === "pipe" && !relayScript.pipeJobId) relayScript.pipeJobId = payload.job_id;
       else if (!relayScript.pipeJobId) relayScript.pipeJobId = payload.job_id;
       else if (!relayScript.ptyJobId) relayScript.ptyJobId = payload.job_id;
+    }
+    if (
+      payload &&
+      typeof payload === "object" &&
+      payload.probe === "messagesImmutable" &&
+      Array.isArray(payload.sessions)
+    ) {
+      relayScript.messagesProbe = payload;
     }
   }
 
@@ -1056,14 +1165,19 @@ function handleModelRequest(parsed) {
       relayScript.leadStep = 3;
       return { calls: [call("l-spawn-b", "relay_spawn_agent", { slug: "worker-b" })] };
     case 3:
+      // Both workers are live now (spawned in steps 1-2, not yet
+      // despawned): capture messagesImmutable() for lead + workers.
       relayScript.leadStep = 4;
+      return { calls: [call("l-probe-messages", "probe_messages_immutable", {})] };
+    case 4:
+      relayScript.leadStep = 5;
       return {
         calls: [
           call("l-send-a", "relay_send_message", { conversation: "probe", to: ["worker-a"], body: "A_PING" }),
         ],
       };
-    case 4:
-      relayScript.leadStep = 5;
+    case 5:
+      relayScript.leadStep = 6;
       return {
         calls: [
           call("l-pipe", "relay_launch_process", {
@@ -1074,8 +1188,8 @@ function handleModelRequest(parsed) {
           }),
         ],
       };
-    case 5:
-      relayScript.leadStep = 6;
+    case 6:
+      relayScript.leadStep = 7;
       return {
         calls: [
           call("l-pty", "relay_launch_process", {
@@ -1088,7 +1202,7 @@ function handleModelRequest(parsed) {
           }),
         ],
       };
-    case 6: {
+    case 7: {
       const pipeId = relayScript.pipeJobId;
       const ptyId = relayScript.ptyJobId;
       const pipeTerminal = pipeId !== null && allText.includes(`[relay process] ${pipeId} exited`);
@@ -1100,19 +1214,19 @@ function handleModelRequest(parsed) {
           `lead: proceeding after ${relayScript.waitCount} terminal waits (pipeTerminal=${pipeTerminal} ptyTerminal=${ptyTerminal})`,
         );
       }
-      relayScript.leadStep = 7;
+      relayScript.leadStep = 8;
       return { calls: [call("l-read-pipe", "relay_read_process", { job_id: pipeId, mode: "cursor" })] };
     }
-    case 7:
-      relayScript.leadStep = 8;
+    case 8:
+      relayScript.leadStep = 9;
       return {
         calls: [call("l-read-pty", "relay_read_process", { job_id: relayScript.ptyJobId, mode: "screen" })],
       };
-    case 8:
-      relayScript.leadStep = 9;
-      return { calls: [call("l-read-msgs", "relay_read_messages", { conversation: "probe" })] };
     case 9:
       relayScript.leadStep = 10;
+      return { calls: [call("l-read-msgs", "relay_read_messages", { conversation: "probe" })] };
+    case 10:
+      relayScript.leadStep = 11;
       return { calls: [call("l-list-proc", "relay_manage_process", { action: "list" })] };
     default:
       relayScript.leadDone = true;
@@ -1313,6 +1427,61 @@ let relayChild = null;
   note(`post-shutdown pgrep "sleep 1": ${sleepAfter || "(none)"}`);
 }
 
+phase("messages-immutable");
+{
+  // Falsifiable counterpart to the PI_CHECK_MESSAGES=1 checks above:
+  // that env var only checks extensions that already declared
+  // read-only messages, so it cannot see an undeclared (e.g. inline
+  // relay-worker) extension making messagesImmutable() false and
+  // turning the request cache off. The probe report captured while
+  // both workers were live must show true for lead and each worker.
+  const report = relayScript.messagesProbe ?? null;
+  note(`probe report: ${JSON.stringify(report)}`);
+  const sessions = Array.isArray(report?.sessions) ? report.sessions : [];
+  const describeSession = (s) =>
+    s === undefined || s === null
+      ? "(missing)"
+      : `label=${s.label} index=${s.index} sessionId=${s.sessionId ?? "?"} messagesImmutable=${s.messagesImmutable} extensions=${s.extensionCount ?? "?"} probeDeclared=${s.probeDeclaredReadOnly} offenders=${(s.offendingExtensions ?? []).join("|") || "(none)"}`;
+  const byLabel = (label) => sessions.find((s) => s.label === label);
+  // Labelled sessions first; registry order (oldest first: lead,
+  // then workers in spawn order) is the documented fallback.
+  const leadSession = byLabel("lead") ?? sessions[0];
+  const workerASession = byLabel("worker-a") ?? sessions[1];
+  const workerBSession = byLabel("worker-b") ?? sessions[2];
+  check(
+    "probe tool reported live sessions (present + parseable)",
+    report !== null && sessions.length > 0,
+    report === null
+      ? "no probe_messages_immutable report captured from tool results"
+      : describeSession(leadSession),
+  );
+  check(
+    "probe extension itself declares read-only in every reported session (precondition)",
+    sessions.length > 0 && sessions.every((s) => s.probeDeclaredReadOnly === true),
+    sessions.map(describeSession).join(" | ") || "(no sessions)",
+  );
+  check(
+    "exactly lead + two worker sessions live at probe time",
+    sessions.length === 3,
+    `count=${sessions.length} ${sessions.map(describeSession).join(" | ")}`,
+  );
+  check(
+    "lead session messagesImmutable() === true",
+    leadSession?.messagesImmutable === true,
+    describeSession(leadSession),
+  );
+  check(
+    "worker-a session messagesImmutable() === true",
+    workerASession?.messagesImmutable === true,
+    describeSession(workerASession),
+  );
+  check(
+    "worker-b session messagesImmutable() === true",
+    workerBSession?.messagesImmutable === true,
+    describeSession(workerBSession),
+  );
+}
+
 phase("sigkill");
 {
   relayScript.mode = "killprobe";
@@ -1501,6 +1670,11 @@ phase("reload-tui");
     "post-reload supervisor running again",
     arr(tuiResult?.supervisorAfterRelaunch).length > 0,
     JSON.stringify(tuiResult?.supervisorAfterRelaunch ?? []),
+  );
+  check(
+    "footer shows supervised process count while sleep 30 runs",
+    tuiResult?.footerProcessSeen === true,
+    `footer=[${tuiResult?.footerProcessText ?? ""}]`,
   );
   const tuiRequests = stubState.requests.slice(tui.requestStart);
   const duplicateTools = tuiRequests.filter((r) => new Set(r.tools).size !== r.tools.length);

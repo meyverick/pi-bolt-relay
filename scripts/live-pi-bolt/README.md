@@ -34,7 +34,13 @@ reconfigured by the harness (other lanes may share the VM).
   process-tree RSS for a trivial extension vs the relay package),
   `PI_TIMING=1`
   solo-session overhead and zero relay tools without `--relay`,
-  `PI_CHECK_MESSAGES=1` cleanliness, an untrusted-project phase
+  `PI_CHECK_MESSAGES=1` cleanliness (which only checks extensions
+  that already declared read-only messages, so it cannot see an
+  undeclared inline extension), a `messages-immutable` check driven
+  by a probe extension in the relay agent dir that declares read-only
+  messages itself and reports `extensionRunner.messagesImmutable()`
+  for the lead and both live workers (each must be `true`), an
+  untrusted-project phase
   (project-local code/personas load nothing), a trusted `--relay` RPC
   phase (trust via the persisted store and `defaultProjectTrust`;
   two workers chatting,

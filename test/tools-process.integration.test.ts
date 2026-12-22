@@ -17,6 +17,8 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } fro
 import { join } from "node:path";
 import { RelayController } from "../src/controller.ts";
 import relayExtension from "../src/index.ts";
+import { ProcessPolicy, type PendingProcessEvent } from "../src/process-policy.ts";
+import { SidecarClient } from "../src/sidecar-client.ts";
 import type { RelayWorkerHost } from "../src/tools-relay.ts";
 import { resolveWorkerToolsOption } from "../src/workers.ts";
 import { cleanupTempDirs, executeTool, makeFakeCtx, makeFakePi, makeTempDir, payloadOf } from "./fakes.ts";
@@ -641,6 +643,101 @@ describe("real-SDK readiness scenario (spec): HTTP ready wake, then distinct exi
         coordFaux.unregister();
         workerFaux.unregister();
         restoreEnv();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+function makeRealPolicy() {
+  const routed: PendingProcessEvent[] = [];
+  const client = new SidecarClient({ env: process.env });
+  const policy = new ProcessPolicy({
+    client,
+    foregroundHandle: "lead",
+    isAuthorized: () => true,
+    isLiveParticipant: (handle) => handle === "lead" || handle === "qa" || handle === "backend",
+    onProcessEvent: (item) => {
+      routed.push(item);
+    },
+  });
+  return { policy, routed };
+}
+
+function busyWait(ms: number): number {
+  const end = Date.now() + ms;
+  let spins = 0;
+  while (Date.now() < end) spins += 1;
+  return spins;
+}
+
+describe("early sidecar events against the real sidecar (A4)", () => {
+  test(
+    "(a) busy host: fast-exit launches still route exited to the owner and leave no stuck running jobs",
+    async () => {
+      const project = makeTempDir("pi-bolt-relay-a4-project-");
+      const sleeper = join(project, "sleeper.mjs");
+      writeFileSync(sleeper, "setInterval(() => {}, 1000);\n", "utf8");
+      const { policy, routed } = makeRealPolicy();
+      try {
+        // Warm the sidecar (hello) with a long-running job.
+        const warm = await policy.launch("lead", { command: process.execPath, args: [sleeper] });
+        const launchedIds: string[] = [];
+        for (let i = 0; i < 12; i += 1) {
+          const pending = policy.launch("qa", { command: "true" });
+          // Let the request reach the sidecar, then block the host event
+          // loop so reply/event lines queue in the pipe (lead repro a).
+          await new Promise<void>((resolve) => setImmediate(() => resolve()));
+          expect(busyWait(60)).toBeGreaterThan(0);
+          const launched = await pending;
+          launchedIds.push(launched.job_id);
+        }
+        await waitFor("qa routed exited for every fast-exit job", () => {
+          const exits = routed.filter(
+            (r) =>
+              r.agent === "qa" &&
+              r.details.event === "exited" &&
+              launchedIds.includes(String(r.details.job_id)),
+          );
+          return exits.length === 12;
+        });
+        for (const jobId of launchedIds) {
+          expect(policy.getJob(jobId)?.state).toBe("exited");
+        }
+        // Only the warm sleeper remains running.
+        expect(policy.runningProcessCount()).toBe(1);
+        await policy.stop(warm.job_id);
+        await waitFor("warm job exited", () => policy.runningProcessCount() === 0);
+      } finally {
+        await policy.dispose();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "(b) watch_add output hit that already happened routes to the watcher, not the job owner",
+    async () => {
+      const project = makeTempDir("pi-bolt-relay-a4-project-");
+      const script = join(project, "ready.mjs");
+      writeFileSync(script, 'console.log("ready");\nsetInterval(() => {}, 1000);\n', "utf8");
+      const { policy, routed } = makeRealPolicy();
+      try {
+        const launched = await policy.launch("lead", { command: process.execPath, args: [script] });
+        const jobId = launched.job_id;
+        await waitFor("ready printed", async () => {
+          const read = await policy.readProcess("lead", jobId, { mode: "cursor" });
+          return String(read.text ?? "").includes("ready");
+        });
+        const added = await policy.watchAdd("qa", jobId, { condition: { kind: "output", query: "ready" } });
+        expect(added.watch_id).toMatch(/^watch-/);
+        await waitFor("qa watch_triggered routed", () =>
+          routed.some((r) => r.agent === "qa" && r.details.event === "watch_triggered"),
+        );
+        expect(routed.some((r) => r.agent === "lead" && r.details.event === "watch_triggered")).toBe(false);
+        await policy.stop(jobId);
+      } finally {
+        await policy.dispose();
       }
     },
     TEST_TIMEOUT_MS,
