@@ -1,3 +1,11 @@
+---
+okf_version: "0.2"
+type: WikiPage
+title: Architecture
+tier: advanced
+status: draft
+---
+
 # Architecture
 
 ## Dormancy first

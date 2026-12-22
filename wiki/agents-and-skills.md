@@ -1,3 +1,11 @@
+---
+okf_version: "0.2"
+type: WikiPage
+title: Agents and skills
+tier: practitioner
+status: draft
+---
+
 # Agents and skills
 
 ## The roster

@@ -2,10 +2,31 @@
 
 # Pi-Bolt Relay
 
-Pi-Bolt Relay is an opt-in multi-agent coordination extension built specifically for pi-bolt. Ordinary pi-bolt sessions are completely untouched: without the relay flag this extension registers no tools, writes no files, and starts no background work. Starting pi-bolt with the relay flag turns the foreground session into an @lead coordinator that can staff specialists from the project ./.agents/ library, spawn them as in-process workers, and coordinate them through fast in-memory conversations with automatic wakeups when new messages arrive.
+Pi-Bolt Relay gives one coding session a small team. Your main session becomes a lead that hands out well-defined pieces of work to specialists, follows their progress, checks what comes back and sends them home when the work is done.
 
-Specialists are described by portable persona files with strict frontmatter (name, description, and optional model, thinking, extension exclusions, and tool allowlists). The coordinator discovers the roster without ever seeing private persona bodies, delegates one bounded task per conversation, verifies the results independently, and despawns workers when their work is done. A packaged lead persona with staffing, tasking, apply, and authoring workflow skills is reconciled into trusted projects automatically, alongside shared relay instructions that every participant receives.
+It is a preview. It has not been published yet, so for now it is installed from its source code.
 
-Messaging is asynchronous by design: send a message, end your turn, and the relay wakes the recipient — busy agents receive one coalesced nudge when their turn settles, idle agents wake immediately, and a configurable cap stops runaway autonomous loops until a human prompt resets it. A bounded in-memory action log records recent tool activity, worker lifecycle transitions, and messages for coordinator inspection.
+## Why It Matters
 
-Workers run as real in-process pi-bolt sessions in the same project directory, inheriting all installed user extensions and built-in tools by default (personas may opt out per extension or narrow the tool allowlist), with session files linked to the coordinator when the coordinator session is persisted. The interactive /relay command reports live status, renders conversations read-only, despawns workers, and lists supervised processes; a live footer shows agent counts, unread totals, and running supervised-process counts, staying visible while any of those is nonzero and refreshing on process launch, exit, stop, and supervisor crash. Background process supervision is available in trusted explicit relay sessions: long-running commands and interactive terminal sessions run under a single lazy native supervisor with team-wide visibility, independent per-agent read cursors, personal watches, session or agent lifetimes, and guaranteed process-tree cleanup even if the host session dies abruptly. Verification status: live compiled-binary verification is being run on Linux, where the compiled extension has shown zero skipped modules, no measurable solo-session overhead, intact message handling, and clean whole-tree teardown; Windows is compile-checked only so far, and Intel macOS has no native pi-bolt binary to verify against. The details pages describe exactly what has and has not been verified so far.
+Large jobs rarely fit in one conversation. Without help you open window after window, repeat the same explanation and keep checking who has finished. Here the specialists work side by side inside one session, and their answers come to you.
+
+## What It Gives You
+
+- **Out of the way until you ask.** Ordinary sessions are left alone. The team appears only when you start a relay session.
+- **Specialists you define.** Each one is described in your project, with its own role and its own skills.
+- **Messages that wake the right one.** You send a request and carry on. The reply brings you back when it arrives.
+- **Long-running work that reports back.** Servers, tests and interactive commands run in the background and tell you when they finish, fail, become ready or wait for an answer. This needs a project you have marked as trusted.
+- **A view of what is happening.** You can see who is working, what is unread and what is still running.
+
+## Where It Stands
+
+It is made for Pi-Bolt, the compiled edition of Pi. Live testing has passed on Linux. It has never been run on Windows, and Pi-Bolt does not offer a version for Intel Macs. The documentation says plainly what has and has not been verified, including the cases where background work can outlive the session.
+
+## Explore the Documentation
+
+- [Documentation](wiki/index.md) covers getting started, everyday use and how it works.
+- [What has been verified](wiki/verification.md) lists the evidence and the gaps.
+
+## Support the Tools That Make This Possible
+
+Support the upstream open-source ecosystem via [thanks.dev](https://thanks.dev). For how to help, see the [contributing guide](CONTRIBUTING.md); for what this package is built on, see [DEPENDENCIES.md](DEPENDENCIES.md).

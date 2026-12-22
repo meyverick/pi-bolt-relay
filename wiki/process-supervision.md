@@ -1,3 +1,11 @@
+---
+okf_version: "0.2"
+type: WikiPage
+title: Process supervision
+tier: advanced
+status: draft
+---
+
 # Process supervision
 
 ## The gate
@@ -38,6 +46,13 @@ Binary lookup precedence in `SidecarClient`:
 2. the installed platform optional dependency `@meyverick/pi-bolt-relay-supervisor-<platform>-<arch>`;
 3. local Cargo output under `supervisor/target/{release,debug}/` (source checkouts), honoring `CARGO_TARGET_DIR`;
 4. otherwise launches fail with an explicit missing-binary diagnostic — children are never run uncontained, and Messenger/workers keep working.
+
+## Limits
+
+- **If the supervisor itself crashes or is killed**, the processes it started keep running on macOS and Linux, and their temporary output files stay behind. Ending or killing pi-bolt does clean up.
+- **A detached child can escape.** A process that calls `setsid()` leaves the group the supervisor terminates.
+- **Readiness checks** reach this machine only, over plain HTTP or TCP. HTTPS is not supported.
+- **Windows** code type-checks but has never been run.
 
 ## Publishing the platform packages
 

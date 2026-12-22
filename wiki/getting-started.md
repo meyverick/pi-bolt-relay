@@ -1,20 +1,41 @@
+---
+okf_version: "0.2"
+type: WikiPage
+title: Getting started
+tier: beginner
+status: draft
+---
+
 # Getting started
 
 ## Prerequisites
 
-- pi-bolt (Pi 1.10.0 or compatible). Pi-Bolt Relay targets pi-bolt only; it is not a stock Node-based Pi extension.
-- Bun for building from source, and the Rust toolchain (`cargo`) if you build the supervisor sidecar from this repository.
+- pi-bolt 1.6.0 (Pi 1.10.0) or compatible. Pi-Bolt Relay targets pi-bolt only; it is not a stock Node-based Pi extension.
+- Bun and a stable Rust toolchain (`cargo`). The package and its supervisor binaries are not published yet, so you build both from source.
 
-## Install and compile in
-
-Install the package, then compile it into your pi-bolt binary so it loads with zero measurable startup cost:
+## Install from source
 
 ```bash
-pi-bolt install npm:@meyverick/pi-bolt-relay   # or your team's usual install path
+git clone https://github.com/meyverick/pi-dual-engine.git
+cd pi-dual-engine/pi-bolt-relay
+bun install
+bun run build
+pi-bolt install "$PWD"
+```
+
+Keep the checkout: pi-bolt loads the extension from it and finds the supervisor under `supervisor/target/`. `bun run build` produces a debug supervisor; `bun scripts/build-supervisor.ts --release` produces the optimized one.
+
+## Compile it in (optional)
+
+```bash
 pi-bolt compile
 ```
 
-Compiling in is what the package is optimized for: split ESM modules well under the ahead-of-time size cap, read-only message handling so pi-bolt keeps its request cache on long sessions, and no top-level SDK value imports (the SDK module itself is lazy-imported only when a worker first spawns).
+Compiling in avoids loading the extension from its files at every start. It depends on how pi-bolt was installed:
+
+- **Linux and Apple silicon, installed with the pi-bolt installer:** works. It needs roughly 4 GB of free memory, which is pi-bolt's own requirement; the compiler was killed on a 3.8 GB machine.
+- **Installed with the npm package:** pi-bolt refuses to compile.
+- **Windows:** `pi-bolt compile` does not work with an installed pi-bolt; compiling in requires building pi-bolt from its source checkout. Without it the extension loads at run time.
 
 ## Your first relay session
 
