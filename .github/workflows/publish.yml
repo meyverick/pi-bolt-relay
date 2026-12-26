@@ -93,11 +93,16 @@ jobs:
       - name: Publish supervisor package (idempotent)
         shell: bash
         working-directory: packages/${{ matrix.target }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           PKG_NAME="$(node -p "require('./package.json').name")"
           PKG_VERSION="$(node -p "require('./package.json').version")"
           if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
             echo "Already published: ${PKG_NAME}@${PKG_VERSION}; skipping."
+          elif [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "Publishing with NPM_TOKEN bootstrap: ${PKG_NAME}@${PKG_VERSION}"
+            npm publish --access public
           else
             npm publish --provenance --access public
           fi
@@ -136,11 +141,16 @@ jobs:
         run: bun run check
 
       - name: Publish root package (idempotent)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           PKG_NAME="$(node -p "require('./package.json').name")"
           PKG_VERSION="$(node -p "require('./package.json').version")"
           if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
             echo "Already published: ${PKG_NAME}@${PKG_VERSION}; skipping."
+          elif [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "Publishing with NPM_TOKEN bootstrap: ${PKG_NAME}@${PKG_VERSION}"
+            npm publish --access public
           else
             npm publish --provenance --access public
           fi
