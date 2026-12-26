@@ -242,6 +242,14 @@ fn watches_output_elapsed_inactivity_file_terminal() {
     sc.shutdown_wait();
 }
 
+fn free_loopback_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("bind ephemeral port")
+        .local_addr()
+        .expect("local addr")
+        .port()
+}
+
 #[test]
 fn watches_http_ready_redirect_and_nonloopback() {
     let mut sc = Sidecar::spawn();
@@ -268,31 +276,49 @@ fn watches_http_ready_redirect_and_nonloopback() {
         Some("non_loopback_target")
     );
 
-    // Real loopback HTTP server (python) + readiness watch.
+    // Real loopback HTTP server (raw socket to avoid Python HTTPServer's
+    // getfqdn/mDNS stalls on macOS) + readiness watch.
+    let ok_port = free_loopback_port();
     let server = write_fixture(
         "http-ok",
         r#"#!/usr/bin/env python3
-import http.server
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
-    def log_message(self, *a): pass
-http.server.HTTPServer(("127.0.0.1", 18741), H).serve_forever()
+import socket, sys
+port = int(sys.argv[1])
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", port))
+s.listen(16)
+sys.stderr.write("listening\n")
+sys.stderr.flush()
+resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+while True:
+    c, _ = s.accept()
+    try:
+        c.recv(4096)
+        c.sendall(resp)
+    except OSError:
+        pass
+    finally:
+        c.close()
 "#,
     );
     let launched = sc
-        .launch(serde_json::json!({ "command": server.to_string_lossy(), "args": [] }))
+        .launch(serde_json::json!({
+            "command": server.to_string_lossy(),
+            "args": [ok_port.to_string()]
+        }))
         .expect("launch http server");
     let server_job = launched
         .get("job_id")
         .and_then(|v| v.as_str())
         .expect("server job")
         .to_string();
+    let ok_url = format!("http://127.0.0.1:{ok_port}/health");
     sc.request(
         "watch_add",
         serde_json::json!({
             "job_id": server_job,
-            "watch": { "condition": { "kind": "http", "url": "http://127.0.0.1:18741/health", "deadline_ms": 10000 } }
+            "watch": { "condition": { "kind": "http", "url": ok_url, "deadline_ms": 10000 } }
         }),
     )
     .expect("http watch");
@@ -309,32 +335,50 @@ http.server.HTTPServer(("127.0.0.1", 18741), H).serve_forever()
     );
 
     // Redirecting server: watch_error redirect_refused, redirect not followed.
+    let redir_port = free_loopback_port();
     let redirector = write_fixture(
         "http-redirect",
         r#"#!/usr/bin/env python3
-import http.server
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(302)
-        self.send_header("Location", "http://127.0.0.1:18742/landing")
-        self.end_headers()
-    def log_message(self, *a): pass
-http.server.HTTPServer(("127.0.0.1", 18742), H).serve_forever()
+import socket, sys
+port = int(sys.argv[1])
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", port))
+s.listen(16)
+sys.stderr.write("listening\n")
+sys.stderr.flush()
+resp = (
+    f"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/landing\r\n"
+    "Connection: close\r\n\r\n"
+).encode()
+while True:
+    c, _ = s.accept()
+    try:
+        c.recv(4096)
+        c.sendall(resp)
+    except OSError:
+        pass
+    finally:
+        c.close()
 "#,
     );
     let launched = sc
-        .launch(serde_json::json!({ "command": redirector.to_string_lossy(), "args": [] }))
+        .launch(serde_json::json!({
+            "command": redirector.to_string_lossy(),
+            "args": [redir_port.to_string()]
+        }))
         .expect("launch redirector");
     let redir_job = launched
         .get("job_id")
         .and_then(|v| v.as_str())
         .expect("redir job")
         .to_string();
+    let redir_url = format!("http://127.0.0.1:{redir_port}/");
     sc.request(
         "watch_add",
         serde_json::json!({
             "job_id": redir_job,
-            "watch": { "condition": { "kind": "http", "url": "http://127.0.0.1:18742/", "deadline_ms": 10000 } }
+            "watch": { "condition": { "kind": "http", "url": redir_url, "deadline_ms": 10000 } }
         }),
     )
     .expect("redirect watch");
