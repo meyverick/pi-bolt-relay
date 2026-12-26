@@ -758,7 +758,9 @@ mod tests {
         assert_eq!(quote_arg("a b"), "\"a b\"");
         assert_eq!(quote_arg(""), "\"\"");
         assert_eq!(quote_arg("a\"b"), "\"a\\\"b\"");
-        assert_eq!(quote_arg("C:\\path\\"), "\"C:\\path\\\\\"");
-        assert_eq!(quote_arg("a\\ b\""), "\"a\\\\ b\\\"\"");
+        assert_eq!(quote_arg("C:\\path\\"), "C:\\path\\");
+        assert_eq!(quote_arg("C:\\my path\\"), "\"C:\\my path\\\\\"");
+        assert_eq!(quote_arg("a\\ b\""), "\"a\\ b\\\"\"");
+        assert_eq!(quote_arg("a\\\"b"), "\"a\\\\\\\"b\"");
     }
 }

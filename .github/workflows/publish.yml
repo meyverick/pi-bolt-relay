@@ -39,7 +39,7 @@ jobs:
             os: ubuntu-24.04-arm
             binary: pi-bolt-relay-supervisor
           - target: darwin-arm64
-            os: macos-14
+            os: macos-latest
             binary: pi-bolt-relay-supervisor
           - target: win32-x64
             os: windows-latest

@@ -75,9 +75,14 @@ describe("release packaging manifests and notices", () => {
   test("THIRD_PARTY_NOTICES.txt lists every external crate locked in supervisor/Cargo.lock", () => {
     const lock = readFileSync(join(packageRoot, "supervisor", "Cargo.lock"), "utf8");
     const notices = readFileSync(join(packageRoot, "notices", "THIRD_PARTY_NOTICES.txt"), "utf8");
-    const crates = [...lock.matchAll(/\[\[package\]\]\r?\nname = "([^"]+)"\r?\nversion = "([^"]+)"/g)]
-      .map(([, name, version]) => ({ name, version }))
-      .filter((entry) => entry.name !== "pi-bolt-relay-supervisor");
+    const crates: { name: string; version: string }[] = [];
+    for (const match of lock.matchAll(/\[\[package\]\]\r?\nname = "([^"]+)"\r?\nversion = "([^"]+)"/g)) {
+      const name = match[1];
+      const version = match[2];
+      if (name && version && name !== "pi-bolt-relay-supervisor") {
+        crates.push({ name, version });
+      }
+    }
     expect(crates.length).toBeGreaterThan(0);
     for (const crate of crates) {
       expect(notices).toContain(crate.name);

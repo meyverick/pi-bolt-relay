@@ -60,7 +60,7 @@ Binary lookup precedence in `SidecarClient`:
 
 `.github/workflows/publish.yml` automates the release from `meyverick/pi-bolt-relay` using npm Trusted Publishing (OIDC):
 
-1. A four-target native runner matrix (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-14`, `windows-latest`) runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, native `cargo test`, and `cargo build --release`.
+1. A four-target native runner matrix (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-latest`, `windows-latest`) runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, native `cargo test`, and `cargo build --release`.
 2. Each target runs `bun scripts/stage-supervisor-package.ts --target <target>` to stage the release binary and verify manifest, version parity, `LICENSE`, and `THIRD_PARTY_NOTICES.txt`, then publishes `@meyverick/pi-bolt-relay-supervisor-<target>` idempotently with `--provenance`.
 3. Once all four platform jobs pass, the root job runs `bun run check` (`format`, `lint`, `test`, `build`, `aot`, `smoke`) and publishes `@meyverick/pi-bolt-relay` (with `prepack` ensuring `dist/` is freshly generated).
 
