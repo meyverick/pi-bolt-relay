@@ -56,11 +56,12 @@ Binary lookup precedence in `SidecarClient`:
 
 ## Publishing the platform packages
 
-`packages/` holds one manifest per target (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`), each declaring its `os`/`cpu` so package managers install only the matching binary. The release sequence is:
+`packages/` holds one manifest per Pi-Bolt release target (`linux-x64`, `linux-arm64`, `darwin-arm64`, `win32-x64`), each declaring its `os`/`cpu`, `LICENSE`, and `THIRD_PARTY_NOTICES.txt` so package managers install only the matching binary.
 
-1. Build the supervisor for each target (`bun scripts/build-supervisor.ts --release` on that target, or CI cross-builds) and stage the binary into the matching `packages/<target>/` directory next to its manifest.
-2. Publish the five `@meyverick/pi-bolt-relay-supervisor-<target>` packages at the release version.
-3. Run `bun install` in the root package so the lockfile records the now-resolvable optional dependencies.
-4. Publish `@meyverick/pi-bolt-relay`.
+`.github/workflows/publish.yml` automates the release from `meyverick/pi-bolt-relay` using npm Trusted Publishing (OIDC):
 
-Until step 2 happens the optional dependencies are unpublished 404s, which installers tolerate for optional dependencies: `bun install --frozen-lockfile` from a clean copy succeeds (verified), installs everything else, and process launches fall back to the Cargo/override paths or the honest missing-binary error. This has been verified locally; the actual publishes have not been performed yet.
+1. A four-target native runner matrix (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-14`, `windows-latest`) runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, native `cargo test`, and `cargo build --release`.
+2. Each target runs `bun scripts/stage-supervisor-package.ts --target <target>` to stage the release binary and verify manifest, version parity, `LICENSE`, and `THIRD_PARTY_NOTICES.txt`, then publishes `@meyverick/pi-bolt-relay-supervisor-<target>` idempotently with `--provenance`.
+3. Once all four platform jobs pass, the root job runs `bun run check` (`format`, `lint`, `test`, `build`, `aot`, `smoke`) and publishes `@meyverick/pi-bolt-relay` (with `prepack` ensuring `dist/` is freshly generated).
+
+For source checkouts without published optional dependencies, `bun install --frozen-lockfile` tolerates missing optional dependencies and `SidecarClient` falls back to `supervisor/target/{release,debug}/` or `PI_RELAY_SUPERVISOR_BIN`.

@@ -19,7 +19,6 @@
       },
       "optionalDependencies": {
         "@meyverick/pi-bolt-relay-supervisor-darwin-arm64": "0.1.0",
-        "@meyverick/pi-bolt-relay-supervisor-darwin-x64": "0.1.0",
         "@meyverick/pi-bolt-relay-supervisor-linux-arm64": "0.1.0",
         "@meyverick/pi-bolt-relay-supervisor-linux-x64": "0.1.0",
         "@meyverick/pi-bolt-relay-supervisor-win32-x64": "0.1.0",

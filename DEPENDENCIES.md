@@ -20,3 +20,5 @@ Direct dependencies of `@meyverick/pi-bolt-relay`. The lockfiles (`bun.lock`, `s
 | `vt100` | Terminal screen emulation | MIT |
 | `libc` | POSIX process control | MIT OR Apache-2.0 |
 | `windows-sys` | Windows process control | MIT OR Apache-2.0 |
+
+The full locked crate inventory (including transitive crates and license notices) is shipped in `notices/THIRD_PARTY_NOTICES.txt` and copied into every `@meyverick/pi-bolt-relay-supervisor-<target>` binary package.

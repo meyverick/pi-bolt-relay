@@ -38,7 +38,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
 
@@ -644,7 +644,7 @@ async function main(): Promise<void> {
       "dist sizes",
       oversized.length === 0,
       oversized.length === 0
-        ? `${sized.length} modules, largest ${largest?.file.split("/").pop() ?? "?"} at ${largest?.size ?? 0} bytes (< ${SIZE_CAP_BYTES})`
+        ? `${sized.length} modules, largest ${largest ? basename(largest.file) : "?"} at ${largest?.size ?? 0} bytes (< ${SIZE_CAP_BYTES})`
         : `oversized modules: ${oversized.map((entry) => `${entry.file} (${entry.size} bytes)`).join(", ")}`,
     );
     for (const entry of sized.slice(0, 3)) {
@@ -669,7 +669,7 @@ async function main(): Promise<void> {
   // Source scan: top-level value imports + host-message mutation patterns.
   const srcFiles = listFilesRecursive(join(packageRoot, "src"), ".ts");
   for (const file of srcFiles) checkSourceFile(file);
-  const sourceViolations = violations.filter((violation) => violation.includes("/src/"));
+  const sourceViolations = violations.filter((violation) => /(?:^|[/\\])src[/\\]/.test(violation));
   report(
     "source imports & mutation scan",
     sourceViolations.length === 0,

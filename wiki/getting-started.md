@@ -10,14 +10,22 @@ status: draft
 
 ## Prerequisites
 
-- pi-bolt 1.6.0 (Pi 1.10.0) or compatible. Pi-Bolt Relay targets pi-bolt only; it is not a stock Node-based Pi extension.
-- Bun and a stable Rust toolchain (`cargo`). The package and its supervisor binaries are not published yet, so you build both from source.
+- pi-bolt 1.6.0 (Pi 1.10.0) or newer. Pi-Bolt Relay targets pi-bolt only; it is not a stock Node-based Pi extension.
+- For source installs only: Bun and a stable Rust toolchain (`cargo`).
+
+## Install from npm
+
+```bash
+pi-bolt install npm:@meyverick/pi-bolt-relay
+```
+
+Installing from npm pulls the matching platform supervisor package (`@meyverick/pi-bolt-relay-supervisor-<platform>-<arch>`) automatically for `linux-x64`, `linux-arm64`, `darwin-arm64`, and `win32-x64` — no local Rust toolchain is required.
 
 ## Install from source
 
 ```bash
-git clone https://github.com/meyverick/pi-dual-engine.git
-cd pi-dual-engine/pi-bolt-relay
+git clone https://github.com/meyverick/pi-bolt-relay.git
+cd pi-bolt-relay
 bun install
 bun run build
 pi-bolt install "$PWD"

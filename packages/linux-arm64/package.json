@@ -1,13 +1,13 @@
 {
   "name": "@meyverick/pi-bolt-relay-supervisor-linux-arm64",
   "version": "0.1.0",
-  "description": "pi-bolt-relay supervisor sidecar binary for linux-arm64 (published separately; see the pi-bolt-relay wiki).",
+  "description": "Prebuilt Rust process-supervisor sidecar binary for @meyverick/pi-bolt-relay on linux-arm64.",
   "license": "MIT",
   "author": "meyverick",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/meyverick/pi-dual-engine.git",
-    "directory": "pi-bolt-relay/packages/linux-arm64"
+    "url": "git+https://github.com/meyverick/pi-bolt-relay.git",
+    "directory": "packages/linux-arm64"
   },
   "publishConfig": {
     "access": "public"
@@ -20,6 +20,7 @@
   ],
   "files": [
     "pi-bolt-relay-supervisor",
-    "pi-bolt-relay-supervisor.exe"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.txt"
   ]
 }

@@ -1,0 +1,86 @@
+Third-Party Notices for @meyverick/pi-bolt-relay and pi-bolt-relay-supervisor
+==============================================================================
+
+The `pi-bolt-relay-supervisor` binary statically links the Rust crates resolved
+in `supervisor/Cargo.lock` below. Every crate is distributed under permissive
+open-source terms as declared on crates.io for the exact locked version.
+
+Note: `proc-macro2`, `quote`, `serde_derive`, `syn`, and `unicode-ident` are
+compile-time procedural-macro crates used while building `serde`; the remaining
+crates are linked into the compiled binary for the target OS/architecture.
+
+Locked Cargo Crate Inventory (supervisor/Cargo.lock)
+----------------------------------------------------
+
+Crate                     Version   SPDX License
+------------------------  --------  ------------------------------------
+aho-corasick              1.1.5     Unlicense OR MIT
+arrayvec                  0.7.9     MIT OR Apache-2.0
+itoa                      1.0.19    MIT OR Apache-2.0
+libc                      0.2.192   MIT OR Apache-2.0
+memchr                    2.8.4     Unlicense OR MIT
+proc-macro2               1.0.107   MIT OR Apache-2.0
+quote                     1.0.47    MIT OR Apache-2.0
+regex                     1.13.2    MIT OR Apache-2.0
+regex-automata            0.4.19    MIT OR Apache-2.0
+regex-syntax              0.8.12    MIT OR Apache-2.0
+serde                     1.0.230   MIT OR Apache-2.0
+serde_core                1.0.230   MIT OR Apache-2.0
+serde_derive              1.0.230   MIT OR Apache-2.0
+serde_json                1.0.157   MIT OR Apache-2.0
+syn                       3.0.10    MIT OR Apache-2.0
+unicode-ident             1.0.27    (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-width             0.2.3     MIT OR Apache-2.0
+vt100                     0.16.2    MIT
+vte                       0.15.0    Apache-2.0 OR MIT
+windows-sys               0.59.0    MIT OR Apache-2.0
+windows-targets           0.52.6    MIT OR Apache-2.0
+windows_aarch64_gnullvm   0.52.6    MIT OR Apache-2.0
+windows_aarch64_msvc      0.52.6    MIT OR Apache-2.0
+windows_i686_gnu          0.52.6    MIT OR Apache-2.0
+windows_i686_gnullvm      0.52.6    MIT OR Apache-2.0
+windows_i686_msvc         0.52.6    MIT OR Apache-2.0
+windows_x86_64_gnu        0.52.6    MIT OR Apache-2.0
+windows_x86_64_gnullvm    0.52.6    MIT OR Apache-2.0
+windows_x86_64_msvc       0.52.6    MIT OR Apache-2.0
+zmij                      1.0.23    MIT
+
+Runtime JS Dependency (installed externally via npm, not bundled)
+-----------------------------------------------------------------
+
+Package                   Version   SPDX License
+------------------------  --------  ------------------------------------
+yaml                      2.9.0     ISC
+
+License Texts & Notices
+-----------------------
+
+1. MIT License (elected for dual-licensed MIT / Apache-2.0 and Unlicense / MIT crates)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+2. Unicode-3.0 License (applicable to build-time crate unicode-ident 1.0.27)
+
+Copyright (c) 1991-2024 Unicode, Inc. All rights reserved.
+Distributed under the Terms of Use in https://www.unicode.org/copyright.html.
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+the Unicode data files and any associated documentation (the "Data Files") or
+Unicode software and any associated documentation (the "Software") to deal in
+the Data Files or Software without restriction, provided that this copyright
+and permission notice appear with all copies of the Data Files or Software.

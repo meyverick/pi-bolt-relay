@@ -1,0 +1,146 @@
+---
+name: Publish to npm
+
+# Publishes the four @meyverick/pi-bolt-relay-supervisor-<target> binary
+# packages and then @meyverick/pi-bolt-relay when a GitHub Release is
+# published (e.g. tag v0.1.0), or manually from the Actions tab.
+#
+# No long-lived token secret: publishing uses npm Trusted Publishing (OIDC).
+# On npmjs.com, each package's trusted publisher must name:
+#   repository owner "meyverick", repository "pi-bolt-relay", workflow "publish.yml"
+# Packages to configure:
+#   - @meyverick/pi-bolt-relay
+#   - @meyverick/pi-bolt-relay-supervisor-linux-x64
+#   - @meyverick/pi-bolt-relay-supervisor-linux-arm64
+#   - @meyverick/pi-bolt-relay-supervisor-darwin-arm64
+#   - @meyverick/pi-bolt-relay-supervisor-win32-x64
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build-and-publish-supervisor:
+    name: Supervisor (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-latest
+            binary: pi-bolt-relay-supervisor
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            binary: pi-bolt-relay-supervisor
+          - target: darwin-arm64
+            os: macos-14
+            binary: pi-bolt-relay-supervisor
+          - target: win32-x64
+            os: windows-latest
+            binary: pi-bolt-relay-supervisor.exe
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Use npm with trusted publishing support
+        shell: bash
+        run: npm install -g npm@latest
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2
+
+      - name: Set up stable Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --component rustfmt --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Rust format, clippy, and native tests
+        shell: bash
+        run: |
+          cargo fmt --check --manifest-path supervisor/Cargo.toml
+          cargo clippy --manifest-path supervisor/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path supervisor/Cargo.toml
+
+      - name: Build release supervisor binary
+        shell: bash
+        run: cargo build --release --manifest-path supervisor/Cargo.toml
+
+      - name: Stage platform supervisor package
+        shell: bash
+        run: |
+          bun scripts/stage-supervisor-package.ts \
+            --target "${{ matrix.target }}" \
+            --binary "supervisor/target/release/${{ matrix.binary }}"
+
+      - name: Publish supervisor package (idempotent)
+        shell: bash
+        working-directory: packages/${{ matrix.target }}
+        run: |
+          PKG_NAME="$(node -p "require('./package.json').name")"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
+            echo "Already published: ${PKG_NAME}@${PKG_VERSION}; skipping."
+          else
+            npm publish --provenance --access public
+          fi
+
+  verify-and-publish-root:
+    name: Root package (@meyverick/pi-bolt-relay)
+    needs: build-and-publish-supervisor
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Use npm with trusted publishing support
+        run: npm install -g npm@latest
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2
+
+      - name: Set up stable Rust toolchain
+        run: |
+          rustup toolchain install stable --component rustfmt --component clippy
+          rustup default stable
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Full package gate (format, lint, test, build, aot, smoke)
+        run: bun run check
+
+      - name: Publish root package (idempotent)
+        run: |
+          PKG_NAME="$(node -p "require('./package.json').name")"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
+            echo "Already published: ${PKG_NAME}@${PKG_VERSION}; skipping."
+          else
+            npm publish --provenance --access public
+          fi

@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-26
+
+### Added
+
+- Opt-in `--relay` multi-agent coordination for Pi-Bolt with zero startup/tool overhead when omitted (`"messages": "read-only"`, split ESM modules < 256 KB, lazy SDK loading).
+- In-process specialist workers via `createAgentSession` with allow-all user extension inheritance (stripping `pi-bolt-relay` to prevent recursive hubs), per-persona `excludeExtensions` and `tools` opt-outs, linked `parentSession` transcripts, and multi-level `./.agents/<slug>/` + `skills/` stacking.
+- Nine native `relay_*` coordination tools (`relay_list_agents`, `relay_get_agent_profile`, `relay_list_live_agents`, `relay_spawn_agent`, `relay_despawn_agent`, `relay_send_message`, `relay_read_messages`, `relay_list_conversations`, `relay_read_action_log`), in-memory conversations with per-participant cursors, `agent_before_settle` + idle wakeups, loop guardrails, and `/relay` TUI status/commands.
+- Five trusted-only `relay_*_process` tools backed by the lazy Rust `pi-bolt-relay-supervisor` sidecar (`v: 1` NDJSON control pipe, OS process-tree containment on POSIX and Windows, pipe vs. `vt100` PTY modes, bounded ring/spill output storage, and off-thread watches/readiness/prompt heuristics).
+- Prebuilt platform optional-dependency supervisor packages (`linux-x64`, `linux-arm64`, `darwin-arm64`, `win32-x64`) with bundled `LICENSE` and `THIRD_PARTY_NOTICES.txt`, plus GitHub Actions OIDC release and multi-OS CI workflows.

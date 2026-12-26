@@ -6,8 +6,7 @@
   "author": "meyverick",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/meyverick/pi-dual-engine.git",
-    "directory": "pi-bolt-relay"
+    "url": "git+https://github.com/meyverick/pi-bolt-relay.git"
   },
   "keywords": [
     "pi-package",
@@ -18,10 +17,12 @@
   ],
   "files": [
     "dist",
+    "notices",
     "resources",
     "examples",
     "wiki",
     "README.md",
+    "CHANGELOG.md",
     "CONTRIBUTING.md",
     "DEPENDENCIES.md"
   ],
@@ -41,7 +42,11 @@
     "format": "biome format src test scripts && cargo fmt --check --manifest-path supervisor/Cargo.toml",
     "lint": "bun run gen && biome lint src test scripts && tsc --noEmit && cargo clippy --manifest-path supervisor/Cargo.toml --all-targets -- -D warnings",
     "test": "bun run gen && bun scripts/build-supervisor.ts && bun scripts/with-supervisor-env.ts bun test && cargo test --manifest-path supervisor/Cargo.toml",
-    "build": "bun run gen && tsc -p tsconfig.build.json && bun scripts/build-supervisor.ts && bun scripts/aot-audit.ts",
+    "build:js": "bun run gen && tsc -p tsconfig.build.json",
+    "build": "bun run build:js && bun scripts/build-supervisor.ts && bun scripts/aot-audit.ts",
+    "prepack": "bun run build:js",
+    "prepublishOnly": "bun run prepack",
+    "stage:supervisor": "bun scripts/stage-supervisor-package.ts",
     "check": "bun run format && bun run lint && bun run test && bun run build && bun scripts/with-supervisor-env.ts bun scripts/smoke.ts",
     "build:supervisor": "bun scripts/build-supervisor.ts",
     "aot": "bun scripts/aot-audit.ts"
@@ -66,7 +71,6 @@
   },
   "optionalDependencies": {
     "@meyverick/pi-bolt-relay-supervisor-darwin-arm64": "0.1.0",
-    "@meyverick/pi-bolt-relay-supervisor-darwin-x64": "0.1.0",
     "@meyverick/pi-bolt-relay-supervisor-linux-x64": "0.1.0",
     "@meyverick/pi-bolt-relay-supervisor-linux-arm64": "0.1.0",
     "@meyverick/pi-bolt-relay-supervisor-win32-x64": "0.1.0"
