@@ -19,6 +19,12 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      root_only:
+        description: "Publish only @meyverick/pi-bolt-relay (skip supervisor matrix)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +33,7 @@ permissions:
 jobs:
   build-and-publish-supervisor:
     name: Supervisor (${{ matrix.target }})
+    if: inputs.root_only != true
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -110,6 +117,7 @@ jobs:
   verify-and-publish-root:
     name: Root package (@meyverick/pi-bolt-relay)
     needs: build-and-publish-supervisor
+    if: always() && (inputs.root_only == true || needs.build-and-publish-supervisor.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Check out
