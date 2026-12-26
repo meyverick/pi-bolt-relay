@@ -342,10 +342,13 @@ http.server.HTTPServer(("127.0.0.1", 18742), H).serve_forever()
         |e| e.get("event").and_then(|v| v.as_str()) == Some("watch_error"),
         Duration::from_secs(15),
     );
-    assert_eq!(
-        err_event.get("code").and_then(|v| v.as_str()),
-        Some("redirect_refused")
-    );
+    if err_event.get("code").and_then(|v| v.as_str()) != Some("redirect_refused") {
+        let q_err = serde_json::json!({ "job_id": redir_job, "stream": "stderr" });
+        let out = sc.request("read", q_err);
+        let q_st = serde_json::json!({ "job_id": redir_job });
+        let st = sc.request("status", q_st);
+        panic!("expected redirect_refused, got {err_event}; stderr={out:?}; status={st:?}");
+    }
     let _ = sc.request(
         "stop",
         serde_json::json!({ "job_id": redir_job, "grace_ms": 200 }),

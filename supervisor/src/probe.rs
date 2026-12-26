@@ -121,10 +121,11 @@ fn attempt_once(kind: &ProbeKind, target: &ProbeTarget, timeout: Duration) -> At
                     Ok(0) => break,
                     Ok(n) => {
                         filled += n;
-                        if buf[..filled].windows(2).any(|w| w == b"\n") {
+                        if buf[..filled].contains(&b'\n') {
                             break;
                         }
                     }
+                    Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(e) => return Attempt::NotReady(e.to_string()),
                 }
             }
@@ -144,5 +145,67 @@ fn attempt_once(kind: &ProbeKind, target: &ProbeTarget, timeout: Duration) -> At
                 other => Attempt::NotReady(format!("status {other}")),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::mpsc::{Sender, channel};
+    use std::thread::JoinHandle;
+
+    fn serve_keep_open(response: &'static [u8]) -> (u16, Sender<()>, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().expect("local addr").port();
+        let (done_tx, done_rx) = channel::<()>();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req = [0u8; 1024];
+                let n = stream.read(&mut req).unwrap_or(0);
+                if n > 0 {
+                    let _ = stream.write_all(response);
+                    let _ = stream.flush();
+                }
+                // Hold the socket open until the probe returns to prove
+                // we stop after reading the status line rather than EOF.
+                let _ = done_rx.recv_timeout(Duration::from_secs(2));
+            }
+        });
+        (port, done_tx, handle)
+    }
+
+    fn http_kind(port: u16, deadline_ms: u64) -> ProbeKind {
+        ProbeKind::Http {
+            target: ProbeTarget {
+                connect_host: "127.0.0.1".to_string(),
+                host_header: format!("127.0.0.1:{port}"),
+                port,
+                path: "/".to_string(),
+                deadline_ms,
+            },
+        }
+    }
+
+    #[test]
+    fn http_ready_stops_after_status_line_without_eof() {
+        let resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        let (port, done_tx, handle) = serve_keep_open(resp);
+        let outcome = run_probe(&http_kind(port, 2000));
+        let _ = done_tx.send(());
+        handle.join().expect("server thread");
+        assert!(outcome.ready, "expected ready, got {outcome:?}");
+        assert_eq!(outcome.reason, None);
+    }
+
+    #[test]
+    fn http_redirect_refused_stops_after_status_line() {
+        let resp = b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/next\r\n\r\n";
+        let (port, done_tx, handle) = serve_keep_open(resp);
+        let outcome = run_probe(&http_kind(port, 2000));
+        let _ = done_tx.send(());
+        handle.join().expect("server thread");
+        assert!(!outcome.ready);
+        assert_eq!(outcome.reason.as_deref(), Some("redirect"));
     }
 }
