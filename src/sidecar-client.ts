@@ -17,11 +17,11 @@
  * received and treats unknown jobs by their sidecar errors).
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { arch, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { findPackageRoot } from "./package-root.js";
 
 export type SidecarErrorInfo = {
   readonly stage: string;
@@ -85,21 +85,6 @@ export function supervisorPlatformKey(): string {
 
 function supervisorBinaryFileName(): string {
   return platform() === "win32" ? "pi-bolt-relay-supervisor.exe" : "pi-bolt-relay-supervisor";
-}
-
-function findPackageRoot(moduleUrl: string): string {
-  let dir = dirname(fileURLToPath(moduleUrl));
-  while (true) {
-    try {
-      const parsed = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { name?: unknown };
-      if (parsed.name === "@meyverick/pi-bolt-relay") return dir;
-    } catch {
-      // keep walking
-    }
-    const parent = dirname(dir);
-    if (parent === dir) return dirname(fileURLToPath(moduleUrl));
-    dir = parent;
-  }
 }
 
 function optionalDependencyBinary(): string | undefined {

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-26
+
+### Fixed
+
+- Register `@lead` coordinator skills (`relay-apply`, `relay-authoring`, `relay-staffing`, `relay-tasking`) via `resources_discover` in trusted projects even when no custom `./.agents/lead/AGENTS.md` exists, with safe fallback to the installed package's `resources/personas/lead/skills/` directory when the project directory is missing, unsafe, or untrusted.
+- Align `roster.ts` (`scanRelayRoster`, `resolveAgentResult`, `resolveProjectLeadPersona`) to `resolveProjectRoot(cwd)` so sessions started inside nested repository subdirectories discover repo-root coordinator and specialist personas/skills cleanly.
+- Canonicalize home-directory path comparisons in `resolveProjectRoot()` (`realpathSync.native` + case-folding on Windows) so Windows 8.3 short paths never bypass the `$HOME/.agents/` guard.
+
 ## [0.1.2] - 2026-12-26
 
 ### Fixed

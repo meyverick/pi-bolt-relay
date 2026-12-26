@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import relayExtension from "../src/index.ts";
 import { RELAY_PERSONA_ENTRY_TYPE } from "../src/index.ts";
+import { resolvePackagedLeadSkillsDir } from "../src/package-root.ts";
 import { cleanupTempDirs, fireHandlers, makeFakeCtx, makeFakePi, makeTempDir } from "./fakes.ts";
 
 const EXPECTED_PROCESS_TOOLS = [
@@ -193,5 +202,157 @@ describe("extension activation", () => {
 
     expect(contextFiles).toEqual([{ path: "global/AGENTS.md", content: "GLOBAL" }]);
     expect(settleResults).toEqual([undefined]);
+  });
+
+  test("dormant session returns undefined from resources_discover", async () => {
+    const cwd = makeTempDir();
+    const fake = makeFakePi();
+    relayExtension(fake.pi);
+    const { ctx } = makeFakeCtx(cwd, { trusted: true });
+    await fireHandlers(fake, "session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const discovered = await fireHandlers(
+      fake,
+      "resources_discover",
+      { type: "resources_discover", cwd, reason: "startup" },
+      ctx,
+    );
+    expect(discovered).toEqual([undefined]);
+  });
+
+  test("trusted project without .agents/lead/AGENTS.md discovers reconciled lead skills", async () => {
+    const cwd = makeTempDir();
+    const fake = makeFakePi({ relay: true });
+    relayExtension(fake.pi);
+    const { ctx } = makeFakeCtx(cwd, { trusted: true });
+    await fireHandlers(fake, "session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const discovered = await fireHandlers(
+      fake,
+      "resources_discover",
+      { type: "resources_discover", cwd, reason: "startup" },
+      ctx,
+    );
+    expect(discovered).toEqual([{ skillPaths: [join(cwd, ".agents", "lead", "skills")] }]);
+
+    const listAgents = fake.tools.get("relay_list_agents");
+    const result = await listAgents?.execute("t1", {} as never, undefined, undefined, ctx);
+    const payload = result?.details as { agents: { slug: string; skills: { name: string }[] }[] };
+    const lead = payload.agents.find((a) => a.slug === "lead");
+    expect(lead?.skills.map((s) => s.name)).toEqual([
+      "relay-apply",
+      "relay-authoring",
+      "relay-staffing",
+      "relay-tasking",
+    ]);
+  });
+
+  test("trusted project with custom lead AGENTS.md and custom lead skill discovers both", async () => {
+    const cwd = makeTempDir();
+    const leadDir = join(cwd, ".agents", "lead");
+    const customSkillDir = join(leadDir, "skills", "custom-lead-skill");
+    mkdirSync(customSkillDir, { recursive: true });
+    writeFileSync(
+      join(leadDir, "AGENTS.md"),
+      "---\nname: lead\ndescription: Custom lead.\n---\nCustom lead body.\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(customSkillDir, "SKILL.md"),
+      "---\nname: custom-lead-skill\ndescription: Project custom lead workflow.\n---\nBody.\n",
+      "utf8",
+    );
+    const fake = makeFakePi({ relay: true });
+    relayExtension(fake.pi);
+    const { ctx } = makeFakeCtx(cwd, { trusted: true });
+    await fireHandlers(fake, "session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const discovered = await fireHandlers(
+      fake,
+      "resources_discover",
+      { type: "resources_discover", cwd, reason: "startup" },
+      ctx,
+    );
+    expect(discovered).toEqual([{ skillPaths: [join(cwd, ".agents", "lead", "skills")] }]);
+
+    const listAgents = fake.tools.get("relay_list_agents");
+    const result = await listAgents?.execute("t1", {} as never, undefined, undefined, ctx);
+    const payload = result?.details as { agents: { slug: string; skills: { name: string }[] }[] };
+    const lead = payload.agents.find((a) => a.slug === "lead");
+    expect(lead?.skills.map((s) => s.name)).toContain("custom-lead-skill");
+    expect(lead?.skills.map((s) => s.name)).toContain("relay-apply");
+  });
+
+  test("escaping symlink at .agents/lead/skills falls back to packaged lead skills", async () => {
+    const cwd = makeTempDir();
+    const outside = makeTempDir();
+    mkdirSync(join(cwd, ".agents", "lead"), { recursive: true });
+    symlinkSync(
+      outside,
+      join(cwd, ".agents", "lead", "skills"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const fake = makeFakePi({ relay: true });
+    relayExtension(fake.pi);
+    const { ctx } = makeFakeCtx(cwd, { trusted: true });
+    await fireHandlers(fake, "session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const discovered = await fireHandlers(
+      fake,
+      "resources_discover",
+      { type: "resources_discover", cwd, reason: "startup" },
+      ctx,
+    );
+    expect(discovered).toEqual([{ skillPaths: [resolvePackagedLeadSkillsDir()] }]);
+  });
+
+  test("untrusted project writes nothing and exposes only packaged lead skills", async () => {
+    const cwd = makeTempDir();
+    const localSkillDir = join(cwd, ".agents", "lead", "skills", "repo-skill");
+    mkdirSync(localSkillDir, { recursive: true });
+    writeFileSync(
+      join(localSkillDir, "SKILL.md"),
+      "---\nname: repo-skill\ndescription: Untrusted repo skill.\n---\nBody.\n",
+      "utf8",
+    );
+    const fake = makeFakePi({ relay: true });
+    relayExtension(fake.pi);
+    const { ctx } = makeFakeCtx(cwd, { trusted: false });
+    await fireHandlers(fake, "session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const discovered = await fireHandlers(
+      fake,
+      "resources_discover",
+      { type: "resources_discover", cwd, reason: "startup" },
+      ctx,
+    );
+    expect(discovered).toEqual([{ skillPaths: [resolvePackagedLeadSkillsDir()] }]);
+    expect(existsSync(join(cwd, ".agents", "RELAY-AGENTS.md"))).toBe(false);
+    expect(existsSync(join(cwd, ".agents", "lead", "skills", "relay-apply"))).toBe(false);
+  });
+
+  test("subdirectory launch discovers repo-root lead skills and specialist roster", async () => {
+    const repo = makeTempDir();
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    writeBackendPersona(repo);
+    const sub = join(repo, "packages", "app");
+    mkdirSync(sub, { recursive: true });
+    const fake = makeFakePi({ relay: true });
+    relayExtension(fake.pi);
+    const { ctx } = makeFakeCtx(sub, { trusted: true });
+    await fireHandlers(fake, "session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const discovered = await fireHandlers(
+      fake,
+      "resources_discover",
+      { type: "resources_discover", cwd: sub, reason: "startup" },
+      ctx,
+    );
+    expect(discovered).toEqual([{ skillPaths: [join(repo, ".agents", "lead", "skills")] }]);
+
+    const listAgents = fake.tools.get("relay_list_agents");
+    const result = await listAgents?.execute("t1", {} as never, undefined, undefined, ctx);
+    const payload = result?.details as { agents: { slug: string }[] };
+    expect(payload.agents.map((a) => a.slug)).toEqual(["lead", "backend"]);
   });
 });

@@ -193,4 +193,13 @@ describe("resolveProjectRoot home guard (F2)", () => {
     mkdirSync(cwd, { recursive: true });
     expect(resolveProjectRoot(cwd, home)).toBe(project);
   });
+
+  test("canonicalizes home path comparison across case/alias differences", () => {
+    const home = makeTempDir("pi-bolt-relay-home-case-");
+    mkdirSync(join(home, ".agents"), { recursive: true });
+    const cwd = join(home, "standalone");
+    mkdirSync(cwd, { recursive: true });
+    const altHome = process.platform === "win32" ? home.toUpperCase() : home;
+    expect(resolveProjectRoot(cwd, altHome)).toBe(cwd);
+  });
 });

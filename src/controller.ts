@@ -39,7 +39,9 @@ import {
   FOREGROUND_HANDLE,
   discoverAgentSkillSummaries,
   resolveProjectLeadPersona,
+  resolveProjectLeadSkillsDir,
 } from "./roster.js";
+import { resolvePackagedLeadSkillsDir } from "./package-root.js";
 import { RELAY_FLAG, RELAY_PERSONA_ENTRY_TYPE, readRememberedPersonaSlug } from "./index.js";
 import {
   type RelayDespawnResult,
@@ -67,8 +69,15 @@ export type RelayControllerDeps = {
   readonly sidecarClient?: SidecarClient;
   /** Host-provided TypeBox `Type` builder injected from `index.ts`. */
   readonly typebox?: TypeboxType;
+  /** Test seam: override the packaged `resources/personas/lead/skills` directory. */
+  readonly packagedLeadSkillsDir?: string;
   readonly onStateChange?: () => void;
   readonly writeStderr?: (text: string) => void;
+};
+
+type ResolvedLeadSkills = {
+  readonly dir: string;
+  readonly source: "project" | "packaged";
 };
 
 function loadPackagedLeadPersona(): AgentPersona | undefined {
@@ -112,6 +121,7 @@ export class RelayController {
   private sidecarClient: SidecarClient | undefined;
   private processPolicy: ProcessPolicy | undefined;
   private persona: AgentPersona | undefined;
+  private leadSkills: ResolvedLeadSkills | undefined;
   private instructions: RelayInstructionsResolution | undefined;
   private lastCtx: ExtensionContext | undefined;
   private activity: "idle" | "working" = "idle";
@@ -323,9 +333,11 @@ export class RelayController {
       },
     });
 
-    const foregroundSkills = persona.skillsDir
-      ? discoverAgentSkillSummaries(persona.skillsDir)
-      : embeddedLeadSkillSummaries();
+    this.leadSkills = this.resolveLeadSkills(ctx, trusted);
+    const foregroundSkills =
+      this.leadSkills?.source === "project"
+        ? discoverAgentSkillSummaries(this.leadSkills.dir)
+        : embeddedLeadSkillSummaries();
     const foreground: RelayForegroundInfo = {
       handle: FOREGROUND_HANDLE,
       name: persona.name,
@@ -513,13 +525,26 @@ export class RelayController {
     }
   }
 
-  onResourcesDiscover(ctx: ExtensionContext): ResourcesDiscoverResult | undefined {
-    if (!this.activeFlag) return undefined;
-    const skillsDir = this.persona?.skillsDir;
-    if (skillsDir && ctx.isProjectTrusted()) {
-      return { skillPaths: [skillsDir] };
+  private resolveLeadSkills(ctx: ExtensionContext, trusted: boolean): ResolvedLeadSkills | undefined {
+    if (trusted) {
+      const projectDir = resolveProjectLeadSkillsDir(ctx.cwd);
+      if (projectDir) {
+        return { dir: projectDir, source: "project" };
+      }
+    }
+    const packagedDir = this.deps.packagedLeadSkillsDir ?? resolvePackagedLeadSkillsDir();
+    if (packagedDir) {
+      return { dir: packagedDir, source: "packaged" };
     }
     return undefined;
+  }
+
+  onResourcesDiscover(ctx: ExtensionContext): ResourcesDiscoverResult | undefined {
+    if (!this.activeFlag || !this.leadSkills) return undefined;
+    if (this.leadSkills.source === "project" && !ctx.isProjectTrusted()) {
+      return undefined;
+    }
+    return { skillPaths: [this.leadSkills.dir] };
   }
 
   onBeforeAgentStart(event: BeforeAgentStartEvent, ctx: ExtensionContext): void {
@@ -619,6 +644,7 @@ export class RelayController {
     this.conversations = undefined;
     this.actionLog = undefined;
     this.persona = undefined;
+    this.leadSkills = undefined;
     this.instructions = undefined;
     this.lastCtx = undefined;
     this.activity = "idle";

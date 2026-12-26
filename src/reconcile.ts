@@ -22,6 +22,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -104,6 +105,18 @@ type ManagedMarker = {
   readonly sourceHash: string;
 };
 
+function canonicalizeForComparison(targetPath: string): string {
+  const resolved = resolve(targetPath);
+  let normalized = resolved;
+  try {
+    normalized =
+      typeof realpathSync.native === "function" ? realpathSync.native(resolved) : realpathSync(resolved);
+  } catch {
+    normalized = resolved;
+  }
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
 /**
  * Nearest ancestor of `cwd` containing `.git` or `.agents`, falling back to `cwd`.
  *
@@ -114,10 +127,10 @@ type ManagedMarker = {
  */
 export function resolveProjectRoot(cwd: string, homeDir: string = homedir()): string {
   const start = resolve(cwd);
-  const home = resolve(homeDir);
+  const homeKey = canonicalizeForComparison(homeDir);
   let dir = start;
   while (true) {
-    if (dir === home) return start;
+    if (canonicalizeForComparison(dir) === homeKey) return start;
     if (existsSync(join(dir, ".git")) || existsSync(join(dir, ".agents"))) return dir;
     const parent = dirname(dir);
     if (parent === dir) return start;

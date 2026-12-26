@@ -707,6 +707,91 @@ describe("spec scenario: trusted skill tiers (W2c)", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  test(
+    "subdirectory launch resolves repo-root specialist persona and injects its skills",
+    async () => {
+      const repo = makeTempDir("pi-bolt-relay-subdir-repo-");
+      const sub = join(repo, "packages", "app");
+      const agentDir = makeTempDir("pi-bolt-relay-subdir-agent-");
+      const sessionDir = makeTempDir("pi-bolt-relay-subdir-sessions-");
+      mkdirSync(join(repo, ".git"), { recursive: true });
+      mkdirSync(sub, { recursive: true });
+      writeFauxAgentDir(agentDir, [{ id: "faux-worker", api: "faux-worker-api" }]);
+      setAgentDirEnv(agentDir);
+
+      writePersona(repo, "backend", ["  model: faux-worker/faux-1", "  thinking: off"], "BACKEND_ROOT_BODY");
+      const skillDir = join(repo, ".agents", "backend", "skills", "repo-migrate");
+      mkdirSync(skillDir, { recursive: true });
+      writeFileSync(
+        join(skillDir, "SKILL.md"),
+        "---\nname: repo-migrate\ndescription: Repo root migration skill.\n---\nBody.\n",
+        "utf8",
+      );
+
+      const workerFaux = registerFauxProvider({
+        api: "faux-worker-api",
+        provider: "faux-worker",
+        models: [{ id: "faux-1", reasoning: false }],
+      });
+      const captured: string[] = [];
+      workerFaux.setResponses([
+        (context: unknown) => {
+          captured.push(JSON.stringify((context as { messages: unknown }).messages));
+          return fauxAssistantMessage("done");
+        },
+      ]);
+
+      const modelRuntime = await ModelRuntime.create({
+        authPath: join(agentDir, "auth.json"),
+        modelsPath: join(agentDir, "models.json"),
+      });
+      const bundle: RelayWorkerBundle = {
+        modelRuntime,
+        settingsManager: SettingsManager.create(sub, agentDir, { projectTrusted: true }),
+        agentDir,
+      };
+      const parentFile = join(sessionDir, "coordinator.jsonl");
+      const { ctx } = makeFakeCtx(sub, { trusted: true, sessionFile: parentFile });
+      const ctxWithSessions = {
+        ...ctx,
+        sessionManager: {
+          getBranch: () => [],
+          getSessionFile: () => parentFile,
+          getSessionDir: () => sessionDir,
+        },
+        cwd: sub,
+        isProjectTrusted: () => true,
+      };
+      const conversations = new ConversationStore();
+      const manager = new WorkerManager({
+        getContext: () => ctxWithSessions as unknown as typeof ctx,
+        conversations,
+        actionLog: new ActionLogStore(),
+        foreground: { handle: "lead", name: "lead", role: "coordinator", skills: [] },
+        bundle,
+      });
+
+      try {
+        await manager.spawnAgent("backend");
+        conversations.sendMessage({ sender: "lead", to: ["backend"], body: "hello", topic: "work" });
+        manager.handleMessageDelivered({
+          sender: "lead",
+          recipients: ["backend"],
+          conversation: "work",
+          messageId: 1,
+        });
+        await waitForCondition("backend subdir turn done", () => captured.length >= 1);
+
+        expect(captured[0]).toContain("BACKEND_ROOT_BODY");
+        expect(captured[0]).toContain("repo-migrate");
+      } finally {
+        await manager.disposeAll();
+        workerFaux.unregister();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
 
 describe("audit A1: relay-worker capability declaration", () => {

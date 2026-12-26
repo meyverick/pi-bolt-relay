@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { findPackageRoot, resolvePackagedLeadSkillsDir } from "../src/package-root.ts";
 import {
+  discoverAgentSkillSummaries,
   isValidAgentSlug,
   resolveAgentResult,
   resolveProjectLeadPersona,
+  resolveProjectLeadSkillsDir,
   scanRelayRoster,
 } from "../src/roster.ts";
 import { cleanupTempDirs, makeTempDir } from "./fakes.ts";
@@ -153,5 +157,77 @@ describe("roster discovery", () => {
   test("scan of a project without .agents returns empty results", () => {
     const cwd = makeTempDir();
     expect(scanRelayRoster(cwd)).toEqual({ agents: [], diagnostics: [] });
+  });
+
+  test("subdirectory launch discovers repo-root roster, lead persona, and lead skills", () => {
+    const repo = makeTempDir();
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    writePersona(repo, "backend", validPersona());
+    writePersona(repo, "lead", "---\nname: lead\ndescription: Coordinator.\n---\nLead body.\n");
+    const leadSkillsDir = join(repo, ".agents", "lead", "skills", "relay-apply");
+    mkdirSync(leadSkillsDir, { recursive: true });
+    writeFileSync(
+      join(leadSkillsDir, "SKILL.md"),
+      "---\nname: relay-apply\ndescription: Apply change.\n---\nBody.\n",
+      "utf8",
+    );
+    const sub = join(repo, "packages", "app");
+    mkdirSync(sub, { recursive: true });
+
+    expect(scanRelayRoster(sub).agents.map((a) => a.slug)).toEqual(["backend"]);
+    const backend = resolveAgentResult(sub, "backend");
+    expect(backend.ok).toBe(true);
+    const lead = resolveProjectLeadPersona(sub);
+    expect(lead.ok).toBe(true);
+    expect(resolveProjectLeadSkillsDir(sub)).toBe(join(repo, ".agents", "lead", "skills"));
+  });
+
+  test("resolveProjectLeadSkillsDir rejects symlinks escaping .agents/", () => {
+    const repo = makeTempDir();
+    const outside = makeTempDir();
+    mkdirSync(join(repo, ".agents", "lead"), { recursive: true });
+    mkdirSync(join(outside, "evil"), { recursive: true });
+    writeFileSync(
+      join(outside, "evil", "SKILL.md"),
+      "---\nname: evil\ndescription: Escaped skill.\n---\nBody.\n",
+      "utf8",
+    );
+    const linkPath = join(repo, ".agents", "lead", "skills");
+    symlinkSync(outside, linkPath, process.platform === "win32" ? "junction" : "dir");
+
+    expect(resolveProjectLeadSkillsDir(repo)).toBeUndefined();
+  });
+
+  test("roster and lead skills never adopt home directory .agents/", () => {
+    const fakeHome = makeTempDir();
+    writePersona(fakeHome, "backend", validPersona());
+    const homeLeadSkills = join(fakeHome, ".agents", "lead", "skills", "home-skill");
+    mkdirSync(homeLeadSkills, { recursive: true });
+    writeFileSync(
+      join(homeLeadSkills, "SKILL.md"),
+      "---\nname: home-skill\ndescription: Home skill.\n---\nBody.\n",
+      "utf8",
+    );
+    const standalone = join(fakeHome, "projects", "standalone");
+    mkdirSync(standalone, { recursive: true });
+
+    expect(resolveProjectLeadSkillsDir(standalone, fakeHome)).toBeUndefined();
+    expect(scanRelayRoster(standalone, fakeHome)).toEqual({ agents: [], diagnostics: [] });
+    const resolved = resolveAgentResult(standalone, "backend", fakeHome);
+    expect(resolved.ok).toBe(false);
+  });
+
+  test("package-root locator finds all four packaged lead skills and handles missing dir", () => {
+    const pkgRoot = findPackageRoot();
+    expect(pkgRoot.length).toBeGreaterThan(0);
+    const packagedDir = resolvePackagedLeadSkillsDir();
+    expect(packagedDir).toBe(join(pkgRoot, "resources", "personas", "lead", "skills"));
+    expect(discoverAgentSkillSummaries(packagedDir).map((s) => s.name)).toEqual([
+      "relay-apply",
+      "relay-authoring",
+      "relay-staffing",
+      "relay-tasking",
+    ]);
+    expect(resolvePackagedLeadSkillsDir(pathToFileURL(join(makeTempDir(), "index.js")).href)).toBeUndefined();
   });
 });

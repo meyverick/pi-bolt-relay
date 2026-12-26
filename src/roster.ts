@@ -13,6 +13,7 @@ import {
   parseAndValidateAgentFrontmatter,
   parseSkillFrontmatterSummary,
 } from "./frontmatter.js";
+import { resolveProjectRoot } from "./reconcile.js";
 
 const AGENT_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -164,7 +165,31 @@ export function discoverAgentSkillSummaries(skillsDir?: string): AgentSkillSumma
   return summaries.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function resolvePersonaAt(cwd: string, slug: string): AgentResolveResult {
+/**
+ * Resolve `<project-root>/.agents/lead/skills` when it exists, is a directory,
+ * and resolves safely inside `<project-root>/.agents/`. Used for trusted
+ * coordinators regardless of whether `.agents/lead/AGENTS.md` exists.
+ */
+export function resolveProjectLeadSkillsDir(cwd: string, homeDir?: string): string | undefined {
+  const projectRoot = resolveProjectRoot(cwd, homeDir);
+  const agentsRoot = join(projectRoot, ".agents");
+  const candidateSkills = join(agentsRoot, RESERVED_LEAD_HANDLE, "skills");
+  try {
+    const realAgentsRoot = realpathSync(agentsRoot);
+    if (!existsSync(candidateSkills) || !statSync(candidateSkills).isDirectory()) {
+      return undefined;
+    }
+    const realSkillsDir = realpathSync(candidateSkills);
+    if (!isContainedInside(realAgentsRoot, realSkillsDir)) {
+      return undefined;
+    }
+    return resolve(candidateSkills);
+  } catch {
+    return undefined;
+  }
+}
+
+function resolvePersonaAt(cwd: string, slug: string, homeDir?: string): AgentResolveResult {
   if (!AGENT_SLUG_PATTERN.test(slug)) {
     return {
       ok: false,
@@ -174,7 +199,8 @@ function resolvePersonaAt(cwd: string, slug: string): AgentResolveResult {
     };
   }
 
-  const agentsRoot = join(cwd, ".agents");
+  const projectRoot = resolveProjectRoot(cwd, homeDir);
+  const agentsRoot = join(projectRoot, ".agents");
   let realAgentsRoot: string;
   try {
     realAgentsRoot = realpathSync(agentsRoot);
@@ -255,7 +281,7 @@ function resolvePersonaAt(cwd: string, slug: string): AgentResolveResult {
  * Resolve a spawnable specialist. Reserved slugs (`main`, `lead`, `skills`)
  * are rejected with a reserved reason.
  */
-export function resolveAgentResult(cwd: string, slug: string): AgentResolveResult {
+export function resolveAgentResult(cwd: string, slug: string, homeDir?: string): AgentResolveResult {
   const cleaned = slug.trim().replace(/^@+/, "");
   if (isReservedSlug(cleaned)) {
     return {
@@ -273,11 +299,11 @@ export function resolveAgentResult(cwd: string, slug: string): AgentResolveResul
       errors: [`Invalid agent slug '${cleaned}'`],
     };
   }
-  return resolvePersonaAt(cwd, cleaned);
+  return resolvePersonaAt(cwd, cleaned, homeDir);
 }
 
-export function resolveAgentPersona(cwd: string, slug: string): AgentPersona | undefined {
-  const result = resolveAgentResult(cwd, slug);
+export function resolveAgentPersona(cwd: string, slug: string, homeDir?: string): AgentPersona | undefined {
+  const result = resolveAgentResult(cwd, slug, homeDir);
   return result.ok ? result.persona : undefined;
 }
 
@@ -286,19 +312,20 @@ export function resolveAgentPersona(cwd: string, slug: string): AgentPersona | u
  * spawning, valid as the coordinator persona). Unlike
  * {@link resolveAgentResult} this accepts the reserved `lead` slug.
  */
-export function resolveProjectLeadPersona(cwd: string): AgentResolveResult {
-  return resolvePersonaAt(cwd, RESERVED_LEAD_HANDLE);
+export function resolveProjectLeadPersona(cwd: string, homeDir?: string): AgentResolveResult {
+  return resolvePersonaAt(cwd, RESERVED_LEAD_HANDLE, homeDir);
 }
 
 /**
- * Read-only scan of `<cwd>/.agents/<slug>/AGENTS.md`.
+ * Read-only scan of `<project-root>/.agents/<slug>/AGENTS.md`.
  * Valid agents are returned sorted by slug; agents failing frontmatter
  * validation are reported in `diagnostics`. Reserved directories are
  * skipped silently except a stray `.agents/main/AGENTS.md`, which is
  * reported so the mistake is visible.
  */
-export function scanRelayRoster(cwd: string): RelayRosterScan {
-  const agentsRoot = join(cwd, ".agents");
+export function scanRelayRoster(cwd: string, homeDir?: string): RelayRosterScan {
+  const projectRoot = resolveProjectRoot(cwd, homeDir);
+  const agentsRoot = join(projectRoot, ".agents");
   let entries: string[];
   try {
     if (!statSync(agentsRoot).isDirectory()) return { agents: [], diagnostics: [] };
@@ -322,7 +349,7 @@ export function scanRelayRoster(cwd: string): RelayRosterScan {
     }
     if (isReservedSlug(entry)) continue;
     if (!isValidAgentSlug(entry)) continue;
-    const result = resolveAgentResult(cwd, entry);
+    const result = resolveAgentResult(cwd, entry, homeDir);
     if (result.ok) {
       agents.push({
         slug: result.persona.slug,
