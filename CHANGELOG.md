@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-26
+
+### Fixed
+
+- Move `typebox` back to `peerDependencies: "*"` (alongside `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui`) to eliminate Pi-Bolt's host-provided dependency startup warning.
+- Import `{ Type } from "typebox"` in `src/index.ts` and inject it into `RelayController`, `WorkerManager`, `tools-relay`, and `tools-process` (with a lazy `createRequire` fallback for direct unit tests) so Pi-Bolt binds its virtual `typebox` module cleanly on both JIT and non-JIT builds without requiring `typebox` on disk.
+
 ## [0.1.1] - 2026-12-26
 
 ### Fixed

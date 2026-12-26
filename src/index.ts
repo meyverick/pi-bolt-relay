@@ -13,6 +13,7 @@
  * dormant path never needs to load the controller module.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import type { RelayController } from "./controller.js";
 
 export const RELAY_FLAG = "relay";
@@ -92,6 +93,7 @@ export default function relayExtension(pi: ExtensionAPI): void {
     }
     const controllerModule = await loadControllerModule();
     const created = new controllerModule.RelayController(pi, {
+      typebox: Type,
       onStateChange: () => {
         uiHandle?.refreshFooter();
       },

@@ -45,6 +45,7 @@ import {
   type RelayDespawnResult,
   type RelayForegroundInfo,
   type RelayWorkerHost,
+  type TypeboxType,
   registerRelayTools,
 } from "./tools-relay.js";
 import { type RelayWorkerBundle, WorkerManager } from "./workers.js";
@@ -64,6 +65,8 @@ export type RelayControllerDeps = {
   readonly workerBundle?: RelayWorkerBundle;
   /** Test seam: prebuilt sidecar client (binary chosen by the caller). */
   readonly sidecarClient?: SidecarClient;
+  /** Host-provided TypeBox `Type` builder injected from `index.ts`. */
+  readonly typebox?: TypeboxType;
   readonly onStateChange?: () => void;
   readonly writeStderr?: (text: string) => void;
 };
@@ -377,6 +380,7 @@ export class RelayController {
             }
           : {}),
         ...(this.deps.workerBundle !== undefined ? { bundle: this.deps.workerBundle } : {}),
+        ...(this.deps.typebox !== undefined ? { typebox: this.deps.typebox } : {}),
         env: this.env,
         writeStderr: this.writeStderr,
       });
@@ -403,6 +407,7 @@ export class RelayController {
       conversations: this.conversations,
       actionLog: this.actionLog,
       workerHost: wrappedHost,
+      ...(this.deps.typebox !== undefined ? { typebox: this.deps.typebox } : {}),
       coordinatorActivity: () => this.activity,
       onMessageDelivered: (info) => this.handleMessageDelivered(info),
     });
@@ -413,6 +418,7 @@ export class RelayController {
         policy: this.processPolicy,
         foregroundHandle: FOREGROUND_HANDLE,
         isLiveParticipant: (handle) => this.isLiveParticipant(handle),
+        ...(this.deps.typebox !== undefined ? { typebox: this.deps.typebox } : {}),
       });
     }
 

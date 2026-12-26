@@ -31,6 +31,7 @@ import {
   type RelayMessageDeliveredInfo,
   type RelaySpawnResult,
   type RelayWorkerHost,
+  type TypeboxType,
   registerRelayTools,
 } from "./tools-relay.js";
 import type { ProcessPolicy } from "./process-policy.js";
@@ -76,6 +77,8 @@ export type WorkerManagerDeps = {
   readonly bundle?: RelayWorkerBundle;
   /** SDK loader seam (tests). Defaults to a dynamic import of pi-coding-agent. */
   readonly loadSdk?: () => Promise<SdkModule>;
+  /** Host-provided TypeBox `Type` builder injected from `index.ts`. */
+  readonly typebox?: TypeboxType;
   readonly env?: NodeJS.ProcessEnv;
   readonly writeStderr?: (text: string) => void;
 };
@@ -488,6 +491,7 @@ export class WorkerManager implements RelayWorkerHost {
         conversations: this.deps.conversations,
         actionLog: this.deps.actionLog,
         workerHost,
+        ...(this.deps.typebox !== undefined ? { typebox: this.deps.typebox } : {}),
         coordinatorActivity: () => this.deps.coordinatorActivity?.() ?? "idle",
         onMessageDelivered: (info) => this.handleWorkerMessageDelivered(record, info),
       });
@@ -499,6 +503,7 @@ export class WorkerManager implements RelayWorkerHost {
           isLiveParticipant: (candidate) =>
             candidate === this.deps.foreground.handle ||
             this.listLiveAgents().some((agent) => agent.handle === candidate),
+          ...(this.deps.typebox !== undefined ? { typebox: this.deps.typebox } : {}),
         });
       }
     });

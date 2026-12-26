@@ -10,8 +10,8 @@
  * coordinator controller supplies an honest unavailable host until that
  * runtime exists, so spawn/despawn fail explicitly instead of pretending.
  */
+import { createRequire } from "node:module";
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 import type { ActionLogStore } from "./action-log.js";
 import { ConversationStoreError, type ConversationStore } from "./conversations.js";
 import {
@@ -72,12 +72,28 @@ export type RelayMessageDeliveredInfo = {
   readonly messageId: number;
 };
 
+export type TypeboxType = typeof import("typebox").Type;
+
+const localRequire = createRequire(import.meta.url);
+
+/**
+ * Use the host-injected TypeBox module passed from `index.ts` (so Pi-Bolt's
+ * native ESM loader never tries to resolve `typebox` from disk when the
+ * package omits it from `dependencies`), falling back to `createRequire` for
+ * direct unit tests and standalone imports.
+ */
+export function resolveTypebox(provided?: TypeboxType): TypeboxType {
+  if (provided !== undefined) return provided;
+  return (localRequire("typebox") as { readonly Type: TypeboxType }).Type;
+}
+
 export type RelayToolsDeps = {
   readonly caller: RelayCaller;
   readonly foreground: RelayForegroundInfo;
   readonly conversations: ConversationStore;
   readonly actionLog: ActionLogStore;
   readonly workerHost: RelayWorkerHost;
+  readonly typebox?: TypeboxType;
   readonly coordinatorActivity?: () => "idle" | "working";
   readonly onMessageDelivered?: (info: RelayMessageDeliveredInfo) => void;
 };
@@ -183,6 +199,7 @@ function isOnline(deps: RelayToolsDeps, handle: string): boolean {
  * (coordinator foreground or a spawned worker).
  */
 export function registerRelayTools(pi: ExtensionAPI, deps: RelayToolsDeps): void {
+  const Type = resolveTypebox(deps.typebox);
   const isCoordinator = (): boolean =>
     deps.caller.role === "coordinator" && deps.caller.handle === deps.foreground.handle;
 

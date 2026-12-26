@@ -21,11 +21,15 @@ describe("release packaging manifests and notices", () => {
       files: string[];
       scripts: Record<string, string>;
       dependencies: Record<string, string>;
+      peerDependencies: Record<string, string>;
       optionalDependencies: Record<string, string>;
       pi?: { extensions?: string[]; messages?: string };
     };
-    expect(manifest.dependencies.typebox).toBeTruthy();
+    expect(manifest.dependencies.typebox).toBeUndefined();
     expect(manifest.dependencies.yaml).toBeTruthy();
+    expect(manifest.peerDependencies["@earendil-works/pi-coding-agent"]).toBe("*");
+    expect(manifest.peerDependencies["@earendil-works/pi-tui"]).toBe("*");
+    expect(manifest.peerDependencies.typebox).toBe("*");
     expect(manifest.scripts["build:js"]).toContain("tsc -p tsconfig.build.json");
     expect(manifest.scripts.prepack).toContain("build:js");
     expect(manifest.scripts.prepublishOnly).toContain("prepack");

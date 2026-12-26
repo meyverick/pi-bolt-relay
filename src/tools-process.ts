@@ -11,26 +11,34 @@
  * watch, send input to, and stop any job in the session.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 import type { ProcessPolicy } from "./process-policy.js";
-import { relayToolError, relayToolOk, type RelayCaller } from "./tools-relay.js";
+import {
+  relayToolError,
+  relayToolOk,
+  resolveTypebox,
+  type RelayCaller,
+  type TypeboxType,
+} from "./tools-relay.js";
 
 export type RelayProcessToolsDeps = {
   readonly caller: RelayCaller;
   readonly policy: ProcessPolicy;
   readonly foregroundHandle: string;
   readonly isLiveParticipant: (handle: string) => boolean;
+  readonly typebox?: TypeboxType;
 };
 
-const WatchSpecSchema = Type.Object(
-  {
-    condition: Type.Record(Type.String(), Type.Unknown(), {
-      description: "Watch condition by kind (output/screen/http/tcp/file/elapsed/inactivity/terminal)",
-    }),
-    recurrence: Type.Optional(Type.Union([Type.Literal("once"), Type.Literal("recurring")])),
-  },
-  { additionalProperties: false },
-);
+function buildWatchSpecSchema(Type: TypeboxType) {
+  return Type.Object(
+    {
+      condition: Type.Record(Type.String(), Type.Unknown(), {
+        description: "Watch condition by kind (output/screen/http/tcp/file/elapsed/inactivity/terminal)",
+      }),
+      recurrence: Type.Optional(Type.Union([Type.Literal("once"), Type.Literal("recurring")])),
+    },
+    { additionalProperties: false },
+  );
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -42,6 +50,8 @@ function errorMessage(error: unknown): string {
  */
 export function registerProcessTools(pi: ExtensionAPI, deps: RelayProcessToolsDeps): void {
   const { caller, policy } = deps;
+  const Type = resolveTypebox(deps.typebox);
+  const WatchSpecSchema = buildWatchSpecSchema(Type);
 
   pi.registerTool({
     name: "relay_launch_process",
