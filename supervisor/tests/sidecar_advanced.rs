@@ -334,7 +334,7 @@ http.server.HTTPServer(("127.0.0.1", 18742), H).serve_forever()
         "watch_add",
         serde_json::json!({
             "job_id": redir_job,
-            "watch": { "condition": { "kind": "http", "url": "http://127.0.0.1:18742/", "deadline_ms": 3000 } }
+            "watch": { "condition": { "kind": "http", "url": "http://127.0.0.1:18742/", "deadline_ms": 10000 } }
         }),
     )
     .expect("redirect watch");

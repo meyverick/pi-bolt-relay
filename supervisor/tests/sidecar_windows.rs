@@ -267,17 +267,19 @@ fn windows_literal_arguments_pass_verbatim() {
 fn windows_utf16_environment_round_trip() {
     let script = write_ps1(
         "win-env",
-        "$v = [Environment]::GetEnvironmentVariable('PI_RELAY_TEST_VAR')\n\
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n\
+         $v = [Environment]::GetEnvironmentVariable('PI_RELAY_TEST_VAR')\n\
          [Console]::Out.Write($v)\n\
          [Console]::Out.Flush()\n",
     );
     let value = "héllo wörld; $HOME `tick` \"quoted\" \\trail\\";
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
     let mut sc = Sidecar::spawn_with_env(&[]);
     let launched = sc
         .launch(serde_json::json!({
             "command": "powershell",
             "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.to_string_lossy()],
-            "env": { "PI_RELAY_TEST_VAR": value }
+            "env": { "SystemRoot": system_root, "PI_RELAY_TEST_VAR": value }
         }))
         .expect("launch env fixture");
     let job_id = launched
@@ -301,10 +303,11 @@ fn windows_utf16_environment_round_trip() {
     );
 
     // Empty environment: block must still be well-formed (double-NUL).
+    // Use cmd.exe rather than powershell because .NET CLR requires SystemRoot.
     let launched = sc
         .launch(serde_json::json!({
-            "command": "powershell",
-            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "exit 0"],
+            "command": "cmd",
+            "args": ["/c", "exit", "0"],
             "env": {}
         }))
         .expect("launch with empty env");
