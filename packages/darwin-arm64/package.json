@@ -1,6 +1,6 @@
 {
   "name": "@meyverick/pi-bolt-relay-supervisor-darwin-arm64",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Prebuilt Rust process-supervisor sidecar binary for @meyverick/pi-bolt-relay on darwin-arm64.",
   "license": "MIT",
   "author": "meyverick",

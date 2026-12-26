@@ -20,9 +20,12 @@ describe("release packaging manifests and notices", () => {
       version: string;
       files: string[];
       scripts: Record<string, string>;
+      dependencies: Record<string, string>;
       optionalDependencies: Record<string, string>;
       pi?: { extensions?: string[]; messages?: string };
     };
+    expect(manifest.dependencies.typebox).toBeTruthy();
+    expect(manifest.dependencies.yaml).toBeTruthy();
     expect(manifest.scripts["build:js"]).toContain("tsc -p tsconfig.build.json");
     expect(manifest.scripts.prepack).toContain("build:js");
     expect(manifest.scripts.prepublishOnly).toContain("prepack");
