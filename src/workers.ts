@@ -312,10 +312,19 @@ export class WorkerManager implements RelayWorkerHost {
       }
       return { model: found, label: `${found.provider}/${found.id}` };
     }
-    const fallback = ctx.model;
-    return fallback
-      ? { model: fallback, label: `${fallback.provider}/${fallback.id}` }
-      : { model: undefined };
+    const defaultProvider = bundle.settingsManager.getDefaultProvider();
+    const defaultModel = bundle.settingsManager.getDefaultModel();
+    if (
+      defaultProvider !== undefined &&
+      defaultModel !== undefined &&
+      bundle.modelRuntime.getModel(defaultProvider, defaultModel) === undefined
+    ) {
+      const extDefault = ctx.modelRegistry?.find(defaultProvider, defaultModel);
+      if (extDefault) {
+        return { model: extDefault, label: `${extDefault.provider}/${extDefault.id}` };
+      }
+    }
+    return { model: undefined };
   }
 
   async spawnAgent(slug: string): Promise<RelaySpawnResult> {
@@ -406,7 +415,7 @@ export class WorkerManager implements RelayWorkerHost {
         cwd: ctx.cwd,
         agentDir: bundle.agentDir,
         model,
-        thinkingLevel: persona.metadata.thinking ?? ctx.thinkingLevel,
+        ...(persona.metadata.thinking !== undefined ? { thinkingLevel: persona.metadata.thinking } : {}),
         tools: resolveWorkerToolsOption(persona.metadata.tools),
         sessionManager,
         resourceLoader,
@@ -415,6 +424,9 @@ export class WorkerManager implements RelayWorkerHost {
       });
       record.session = session;
       record.sessionFile = sessionManager.getSessionFile();
+      const resolvedModel = session.model ?? model;
+      const resolvedModelLabel = resolvedModel ? `${resolvedModel.provider}/${resolvedModel.id}` : modelLabel;
+      const resolvedThinking = session.thinkingLevel ?? persona.metadata.thinking;
 
       await session.bindExtensions({
         onError: (error) => {
@@ -439,8 +451,8 @@ export class WorkerManager implements RelayWorkerHost {
       return {
         handle,
         ...(record.sessionFile !== undefined ? { sessionFile: record.sessionFile } : {}),
-        ...(modelLabel !== undefined ? { model: modelLabel } : {}),
-        ...(persona.metadata.thinking !== undefined ? { thinking: persona.metadata.thinking } : {}),
+        ...(resolvedModelLabel !== undefined ? { model: resolvedModelLabel } : {}),
+        ...(resolvedThinking !== undefined ? { thinking: resolvedThinking } : {}),
       };
     } catch (error) {
       await this.teardownRecord(record);

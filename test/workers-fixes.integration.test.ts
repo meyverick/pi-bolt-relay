@@ -497,6 +497,203 @@ describe("unresolvable configured model (F9)", () => {
   );
 });
 
+describe("worker default model and thinking resolution from settings.json", () => {
+  function setupMultiModelAgentDir(agentDir: string, settings: Record<string, unknown>): void {
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(
+      join(agentDir, "auth.json"),
+      JSON.stringify({ "faux-worker": { type: "api_key", key: "faux-key" } }),
+      "utf8",
+    );
+    writeFileSync(
+      join(agentDir, "models.json"),
+      JSON.stringify({
+        providers: {
+          "faux-worker": {
+            baseUrl: "http://localhost:0",
+            api: "faux-worker-api",
+            models: [
+              { id: "model-default", reasoning: true },
+              { id: "model-lead", reasoning: true },
+              { id: "model-pinned", reasoning: true },
+              { id: "model-no-reason", reasoning: false },
+            ],
+          },
+        },
+      }),
+      "utf8",
+    );
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({ defaultProjectTrust: "always", ...settings }),
+      "utf8",
+    );
+  }
+
+  test(
+    "unpinned worker uses settings.json defaults instead of lead's active ctx.model/ctx.thinkingLevel",
+    async () => {
+      const project = makeTempDir("pi-bolt-relay-default-proj-");
+      const agentDir = makeTempDir("pi-bolt-relay-default-agent-");
+      const sessionDir = makeTempDir("pi-bolt-relay-default-sessions-");
+      setupMultiModelAgentDir(agentDir, {
+        defaultProvider: "faux-worker",
+        defaultModel: "model-default",
+        defaultThinkingLevel: "low",
+        modelThinkingLevels: {
+          "faux-worker/model-pinned": "medium",
+        },
+      });
+      setAgentDirEnv(agentDir);
+      writePersona(project, "unpinned", [], "UNPINNED_BODY");
+      writePersona(
+        project,
+        "pinned-model",
+        ["metadata:", "  model: faux-worker/model-pinned"],
+        "PINNED_BODY",
+      );
+      writePersona(
+        project,
+        "explicit-thinking",
+        ["metadata:", "  model: faux-worker/model-pinned", "  thinking: minimal"],
+        "EXPLICIT_BODY",
+      );
+      writePersona(
+        project,
+        "clamped-thinking",
+        ["metadata:", "  model: faux-worker/model-no-reason", "  thinking: high"],
+        "CLAMPED_BODY",
+      );
+
+      const faux = registerFauxProvider({
+        api: "faux-worker-api",
+        provider: "faux-worker",
+        models: [
+          { id: "model-default", reasoning: true },
+          { id: "model-lead", reasoning: true },
+          { id: "model-pinned", reasoning: true },
+          { id: "model-no-reason", reasoning: false },
+        ],
+      });
+      const bundle = await makeBundle(agentDir, project, true);
+      const leadModel = bundle.modelRuntime.getModel("faux-worker", "model-lead");
+      const parentFile = join(sessionDir, "coordinator.jsonl");
+      const { ctx } = makeFakeCtx(project, { trusted: true, sessionFile: parentFile });
+      const ctxWithLeadModel = {
+        ...ctx,
+        model: leadModel,
+        thinkingLevel: "high",
+        sessionManager: {
+          getBranch: () => [],
+          getSessionFile: () => parentFile,
+          getSessionDir: () => sessionDir,
+        },
+        cwd: project,
+        isProjectTrusted: () => true,
+      };
+      const manager = new WorkerManager({
+        getContext: () => ctxWithLeadModel as unknown as typeof ctx,
+        conversations: new ConversationStore(),
+        actionLog: new ActionLogStore(),
+        foreground: { handle: "lead", name: "lead", role: "coordinator", skills: [] },
+        bundle,
+      });
+
+      try {
+        const unpinned = await manager.spawnAgent("unpinned");
+        expect(unpinned.model).toBe("faux-worker/model-default");
+        expect(unpinned.thinking).toBe("low");
+
+        const pinned = await manager.spawnAgent("pinned-model");
+        expect(pinned.model).toBe("faux-worker/model-pinned");
+        expect(pinned.thinking).toBe("medium");
+
+        const explicit = await manager.spawnAgent("explicit-thinking");
+        expect(explicit.model).toBe("faux-worker/model-pinned");
+        expect(explicit.thinking).toBe("minimal");
+
+        const clamped = await manager.spawnAgent("clamped-thinking");
+        expect(clamped.model).toBe("faux-worker/model-no-reason");
+        expect(clamped.thinking).toBe("off");
+      } finally {
+        await manager.disposeAll();
+        faux.unregister();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "unpinned worker resolves extension-registered defaultProvider/defaultModel via ctx.modelRegistry",
+    async () => {
+      const project = makeTempDir("pi-bolt-relay-extprov-proj-");
+      const agentDir = makeTempDir("pi-bolt-relay-extprov-agent-");
+      const sessionDir = makeTempDir("pi-bolt-relay-extprov-sessions-");
+      setupMultiModelAgentDir(agentDir, {
+        defaultProvider: "ext-provider",
+        defaultModel: "ext-default",
+        defaultThinkingLevel: "low",
+      });
+      setAgentDirEnv(agentDir);
+      writePersona(project, "ext-worker", [], "EXT_WORKER_BODY");
+
+      const faux = registerFauxProvider({
+        api: "faux-worker-api",
+        provider: "faux-worker",
+        models: [{ id: "model-default", reasoning: true }],
+      });
+      const extModel = {
+        id: "ext-default",
+        name: "ext-default",
+        provider: "ext-provider",
+        api: "faux-worker-api",
+        baseUrl: "http://localhost:0",
+        reasoning: true,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 128000,
+        maxTokens: 4096,
+      };
+      const bundle = await makeBundle(agentDir, project, true);
+      const parentFile = join(sessionDir, "coordinator.jsonl");
+      const { ctx } = makeFakeCtx(project, { trusted: true, sessionFile: parentFile });
+      const ctxWithExtRegistry = {
+        ...ctx,
+        model: bundle.modelRuntime.getModel("faux-worker", "model-default"),
+        thinkingLevel: "high",
+        modelRegistry: {
+          find: (provider: string, modelId: string) =>
+            provider === "ext-provider" && modelId === "ext-default" ? extModel : undefined,
+        },
+        sessionManager: {
+          getBranch: () => [],
+          getSessionFile: () => parentFile,
+          getSessionDir: () => sessionDir,
+        },
+        cwd: project,
+        isProjectTrusted: () => true,
+      };
+      const manager = new WorkerManager({
+        getContext: () => ctxWithExtRegistry as unknown as typeof ctx,
+        conversations: new ConversationStore(),
+        actionLog: new ActionLogStore(),
+        foreground: { handle: "lead", name: "lead", role: "coordinator", skills: [] },
+        bundle,
+      });
+
+      try {
+        const spawned = await manager.spawnAgent("ext-worker");
+        expect(spawned.model).toBe("ext-provider/ext-default");
+        expect(spawned.thinking).toBe("low");
+      } finally {
+        await manager.disposeAll();
+        faux.unregister();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
 describe("built relay installed in the worker agentDir (F6)", () => {
   test(
     "concurrent spawns strip the installed relay extension: no nested hub, exactly one relay tool set",

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-28
+
+### Fixed
+
+- Resolve omitted `metadata.model` and `metadata.thinking` on spawned specialist workers from Pi-Bolt's `settings.json` defaults (`defaultProvider`, `defaultModel`, `modelThinkingLevels`, `defaultThinkingLevel`) instead of inheriting the foreground coordinator's active `ctx.model` and `ctx.thinkingLevel`.
+- Check `ctx.modelRegistry` when `settings.json`'s `defaultProvider`/`defaultModel` refers to an extension-registered provider not yet flushed into the worker bundle's `modelRuntime`.
+- Report the actual resolved `session.model` and clamped `session.thinkingLevel` from the created worker session in `relay_spawn_agent` results.
+
 ## [0.1.3] - 2026-12-26
 
 ### Fixed

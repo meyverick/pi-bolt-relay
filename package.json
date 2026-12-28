@@ -1,6 +1,6 @@
 {
   "name": "@meyverick/pi-bolt-relay",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Opt-in (--relay) multi-agent coordination for pi-bolt: in-process specialist workers, native relay_* messaging tools, and supervised background processes via a lazy Rust sidecar.",
   "license": "MIT",
   "author": "meyverick",

@@ -863,7 +863,11 @@ describe("audit A1: relay-worker capability declaration", () => {
         createAgentSession: async () => ({ session: fakeSession }),
         getAgentDir: () => agentDir,
       };
-      const fakeBundle = { modelRuntime: {}, settingsManager: {}, agentDir } as unknown as RelayWorkerBundle;
+      const fakeBundle = {
+        modelRuntime: { getModel: () => undefined },
+        settingsManager: { getDefaultProvider: () => undefined, getDefaultModel: () => undefined },
+        agentDir,
+      } as unknown as RelayWorkerBundle;
       const parentFile = join(sessionDir, "coordinator.jsonl");
       const { ctx } = makeFakeCtx(project, { trusted: true, sessionFile: parentFile });
       const manager = new WorkerManager({
