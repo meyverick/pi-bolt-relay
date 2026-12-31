@@ -45,3 +45,4 @@ Build hygiene is also enforced: every emitted `dist/*.js` module is far below pi
 - Live interactive `pi-bolt` session verification on Windows (`win32-x64`), Apple Silicon (`darwin-arm64`), and Linux ARM64 (`linux-arm64`): live `pi-bolt 1.6.0` verification ran on `linux-x64`; native Rust `cargo test` across all four targets is wired in `.github/workflows/ci.yml` and `.github/workflows/publish.yml`.
 - End-to-end `pi-bolt install npm:@meyverick/pi-bolt-relay` + `pi-bolt compile` against the live npm registry (verified locally against source checkout; live npm install verification runs once v0.1.0 is published).
 - Long-session memory behavior with many concurrent workers under a compiled binary.
+- The 0.2.0 delivery flow (verification through a `verifier`, fresh-subagent final audit): it is instruction text whose presence is tested. No live multi-agent delivery has run with it, and the expected reduction in the lead's token cost is unmeasured.

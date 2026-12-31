@@ -1,6 +1,6 @@
 {
   "name": "@meyverick/pi-bolt-relay-supervisor-linux-x64",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Prebuilt Rust process-supervisor sidecar binary for @meyverick/pi-bolt-relay on linux-x64.",
   "license": "MIT",
   "author": "meyverick",

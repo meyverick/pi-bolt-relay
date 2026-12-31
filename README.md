@@ -2,7 +2,7 @@
 
 # Pi-Bolt Relay
 
-Pi-Bolt Relay gives one Pi-Bolt coding session a small team. Your main session becomes a lead that hands out well-defined pieces of work to specialists, follows their progress, checks what comes back and sends them home when the work is done.
+Pi-Bolt Relay gives one Pi-Bolt coding session a small team. Your main session becomes a lead that hands out well-defined pieces of work to specialists, follows their progress, has their work checked and sends them home when the work is done.
 
 ## Why It Matters
 
@@ -13,6 +13,7 @@ Large jobs rarely fit in one conversation. Without help you open window after wi
 - **Out of the way until you ask.** Ordinary sessions are left alone. The team appears only when you start a relay session (`pi-bolt --relay`).
 - **Specialists you define.** Each one is described in your project, with its own role and its own skills.
 - **Messages that wake the right one.** You send a request and carry on. The reply brings you back when it arrives.
+- **A second pair of eyes.** In delivery work, one specialist checks what another built, so the lead can spend its attention on directing the job.
 - **Long-running work that reports back.** Servers, tests and interactive commands run in the background and tell you when they finish, fail, become ready or wait for an answer. This needs a project you have marked as trusted.
 - **A view of what is happening.** You can see who is working, what is unread and what is still running.
 

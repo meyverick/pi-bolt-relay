@@ -1,6 +1,6 @@
 {
   "name": "@meyverick/pi-bolt-relay",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Opt-in (--relay) multi-agent coordination for pi-bolt: in-process specialist workers, native relay_* messaging tools, and supervised background processes via a lazy Rust sidecar.",
   "license": "MIT",
   "author": "meyverick",
@@ -70,9 +70,9 @@
     "typescript": "5.9.3"
   },
   "optionalDependencies": {
-    "@meyverick/pi-bolt-relay-supervisor-darwin-arm64": "0.1.4",
-    "@meyverick/pi-bolt-relay-supervisor-linux-x64": "0.1.4",
-    "@meyverick/pi-bolt-relay-supervisor-linux-arm64": "0.1.4",
-    "@meyverick/pi-bolt-relay-supervisor-win32-x64": "0.1.4"
+    "@meyverick/pi-bolt-relay-supervisor-darwin-arm64": "0.2.0",
+    "@meyverick/pi-bolt-relay-supervisor-linux-x64": "0.2.0",
+    "@meyverick/pi-bolt-relay-supervisor-linux-arm64": "0.2.0",
+    "@meyverick/pi-bolt-relay-supervisor-win32-x64": "0.2.0"
   }
 }
