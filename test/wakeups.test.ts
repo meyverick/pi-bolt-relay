@@ -139,14 +139,14 @@ describe("WakeupCoordinator", () => {
 });
 
 describe("resolveMaxAutoTurns", () => {
-  test("defaults to 40, parses valid values, and rejects invalid input", () => {
-    expect(resolveMaxAutoTurns({})).toBe(40);
+  test("defaults to 150, parses valid values, and rejects invalid input", () => {
+    expect(resolveMaxAutoTurns({})).toBe(150);
     expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "7" })).toBe(7);
     expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "0" })).toBe(0);
-    expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "nope" })).toBe(40);
-    expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "-3" })).toBe(40);
-    expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "2.5" })).toBe(40);
+    expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "nope" })).toBe(150);
+    expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "-3" })).toBe(150);
+    expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "2.5" })).toBe(150);
     expect(resolveMaxAutoTurns({}, 3)).toBe(3);
-    expect(resolveMaxAutoTurns({}, -1)).toBe(40);
+    expect(resolveMaxAutoTurns({}, -1)).toBe(150);
   });
 });

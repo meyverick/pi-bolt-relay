@@ -80,6 +80,16 @@ Because `pi-bolt-relay` stacks `./.agents/<slug>/AGENTS.md` *after* the global r
    * Choose a non-reserved directory `<slug>` (not `main`, `lead`, or `skills`) matching frontmatter `name` (lowercase kebab-case; see `references/agent-blueprint.md`).
    * Craft `description` as a peer-routing contract (positive ownership + collaboration interfaces + negative delegation boundaries) because the lead and peer workers see *only* `description` + `metadata` + skill summaries via `relay_*` tools and never the `AGENTS.md` body.
    * Follow `references/coordination-norms.md` when choosing optional `metadata.model` and `metadata.thinking` (omit `metadata.model` by default for contributor portability) and encoding `relay_*` collaboration norms.
+   * **Verifier contract**: When the operation creates or upgrades the durable `verifier` specialist for independent verification, the persona MUST forbid editing repository files and task lists, committing, pushing, archiving, and spawning agents; MUST NOT verify work it implemented; and SHALL allow only running checks and the built program, with any scratch output kept in temporary locations. Omit `metadata.model` (no pinned model; a user may pin one later) and set `metadata.tools: ["-edit", "-write"]` to remove the edit and write tools while keeping the shell needed to run checks. This narrows the role but is not a guarantee: the shell and relay process tools can still write. Reports are short: a verdict, findings as `file:line` references or failing checks, anything unchecked named as incomplete, and no pasted diffs or logs. Sample frontmatter:
+
+     ```yaml
+     ---
+     name: verifier
+     description: "Independently verifies completed work by running the project's checks and inspecting the resulting diff against the brief. Reports a short verdict with file:line findings to @lead. Do NOT assign implementation, defect fixes, or any work this specialist itself produced."
+     metadata:
+       tools: ["-edit", "-write"]
+     ---
+     ```
 
 ### Phase 4: Post-Mutation Verification Gate
 

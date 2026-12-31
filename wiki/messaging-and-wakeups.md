@@ -41,7 +41,7 @@ Messages never interrupt a busy agent mid-turn:
 
 - **Busy recipient:** at `agent_before_settle`, one coalesced `[relay]` nudge covering everything past the notified cursor is injected and the turn continues. Multiple arrivals collapse into a single nudge.
 - **Idle recipient:** wakes immediately via a follow-up custom message (`relay-nudge`, trigger-turn). Senders are never self-nudged.
-- **Guardrails:** consecutive autonomous wakeups are capped (`PI_RELAY_MAX_AUTO_TURNS`, default 40). Reaching the cap pauses automatic wakeups with a UI warning; a human prompt resets the counter. A run that settles aborted pauses continuation until a newer message or human prompt arrives.
+- **Guardrails:** consecutive autonomous wakeups are capped (`PI_RELAY_MAX_AUTO_TURNS`, default 150). Reaching the cap pauses automatic wakeups with a UI warning; a human prompt resets the counter. A run that settles aborted pauses continuation until a newer message or human prompt arrives.
 
 Process events (exits, watch triggers, adaptive prompts) enter the same engine as external wakeup items, coalesced with chat nudges under the same cap and pause rules, and delivered only to the job owner and registered watch owners — never broadcast as raw output.
 

@@ -423,6 +423,60 @@ describe("metadata.tools allowlist (F4)", () => {
   );
 });
 
+describe("metadata.tools modifier removal against the real SDK (verifier shape)", () => {
+  test(
+    'tools: ["-edit", "-write"] removes edit/write but keeps bash and relay_send_message',
+    async () => {
+      const harness = makeManagerHarness({ trusted: true });
+      writePersona(
+        harness.project,
+        "verifier",
+        ["metadata:", "  model: faux-worker/faux-1", "  thinking: off", '  tools: ["-edit", "-write"]'],
+        "VERIFIER_BODY",
+      );
+      const faux = registerFauxProvider({
+        api: "faux-worker-api",
+        provider: "faux-worker",
+        models: [{ id: "faux-1", reasoning: false }],
+      });
+      const capturedToolNames: string[][] = [];
+      faux.setResponses([
+        (context: unknown) => {
+          const ctx = context as {
+            tools?: readonly { name?: unknown }[];
+            messages?: readonly { toolsAdded?: readonly { name?: unknown }[] }[];
+          };
+          const names = new Set<string>();
+          for (const tool of ctx.tools ?? []) {
+            if (typeof tool.name === "string") names.add(tool.name);
+          }
+          for (const message of ctx.messages ?? []) {
+            for (const tool of message.toolsAdded ?? []) {
+              if (typeof tool.name === "string") names.add(tool.name);
+            }
+          }
+          capturedToolNames.push([...names]);
+          return fauxAssistantMessage("hi");
+        },
+      ]);
+      try {
+        await harness.manager.spawnAgent("verifier");
+        await harness.wake("verifier", "hello");
+        await waitForCondition("worker consumed response", () => capturedToolNames.length >= 1);
+        const names = capturedToolNames[0] ?? [];
+        expect(names).not.toContain("edit");
+        expect(names).not.toContain("write");
+        expect(names).toContain("bash");
+        expect(names).toContain("relay_send_message");
+      } finally {
+        await harness.manager.disposeAll();
+        faux.unregister();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
 describe("excludeExtensions by folder name against the real SDK (F5)", () => {
   test(
     "excludeExtensions: [evil] removes extensions/evil from the worker",

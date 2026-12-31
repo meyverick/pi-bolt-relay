@@ -6,7 +6,7 @@
  * via a follow-up custom message. Senders are never self-nudged (the
  * conversation store excludes own messages from pending nudges).
  * Consecutive autonomous wakeups are capped (`PI_RELAY_MAX_AUTO_TURNS`,
- * default 40), reset on human input, and an aborted run pauses automatic
+ * default 150), reset on human input, and an aborted run pauses automatic
  * continuation until a newer message or human prompt arrives.
  *
  * The coordinator is transport-agnostic: the host injects how to enqueue
@@ -18,7 +18,7 @@ import type { ConversationStore, PendingNudgeItem } from "./conversations.js";
 
 export const RELAY_NUDGE_CUSTOM_TYPE = "relay-nudge";
 export const ENV_MAX_AUTO_TURNS = "PI_RELAY_MAX_AUTO_TURNS";
-export const DEFAULT_MAX_AUTO_TURNS = 40;
+export const DEFAULT_MAX_AUTO_TURNS = 150;
 
 export type RelayNudgeDetails = {
   readonly conversations: readonly {

@@ -146,7 +146,7 @@ describe("reconcileRelayResources", () => {
   test("symlinked .agents directory is preserved unsafe with zero writes through it", () => {
     const cwd = makeTempDir();
     const target = makeTempDir("pi-bolt-relay-link-target-");
-    symlinkSync(target, join(cwd, ".agents"), "dir");
+    symlinkSync(target, join(cwd, ".agents"), process.platform === "win32" ? "junction" : "dir");
 
     const warnings: string[] = [];
     const result = reconcileRelayResources({
