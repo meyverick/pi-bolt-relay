@@ -19,8 +19,8 @@ Read-only analysis run by the lead that maps a clarified request onto the projec
    - If major scope remains ambiguous, ask one focused clarifying question before auditing.
 
 2. **Inspect the Specialist Library and Shared Skills**
-   - Call `relay_list_agents()` to retrieve the foreground session plus every valid `./.agents/<slug>/` specialist (`slug`, `name`, `role`, `skills`, `metadata`, `status`, `activity`, `is_self`, `launch`) and any `diagnostics` for invalid `AGENTS.md` files.
-   - Call `relay_get_agent_profile({ slug })` on each candidate specialist to inspect their full `role`, optional `metadata` (`model`, `thinking`), and agent-only `skills` summaries (`{ name, description }`).
+   - Call `relay_list_agents()` to retrieve the foreground session plus every valid `./.agents/<slug>/` specialist (`slug`, `name`, `role`, `skills`, `status`, `is_self`, and `model` / `thinking` when set) and any `diagnostics` for invalid `AGENTS.md` files. Live `activity` comes from `relay_list_live_agents()`.
+   - Call `relay_get_agent_profile({ slug })` on each candidate specialist to inspect their full `role`, `model`, `thinking`, `excludeExtensions` and `tools` when set, and agent-only `skills` summaries (`{ name, description }`).
    - Inspect shared `./.agents/skills/` headers (if present) so you do not flag a missing skill that is already available to all specialists.
 
 3. **Classify Every Needed Capability**

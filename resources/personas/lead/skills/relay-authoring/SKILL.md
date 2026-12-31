@@ -56,9 +56,9 @@ Because `pi-bolt-relay` stacks `./.agents/<slug>/AGENTS.md` *after* the global r
 
 ### Phase 1: Pre-Flight Roster Audit
 
-1. **Inspect Catalog, Live Status & Diagnostics**: Call `relay_list_agents()` to collect the foreground session plus every valid specialist (`slug`, `name`, `role`, `skills`, `metadata`, `status`, `activity`, `is_self`, `launch`) and any `diagnostics` for invalid `AGENTS.md` files, noting which specialists are currently `online` so renames or retirements do not disrupt running workers.
+1. **Inspect Catalog, Live Status & Diagnostics**: Call `relay_list_agents()` to collect the foreground session plus every valid specialist (`slug`, `name`, `role`, `skills`, `status`, `is_self`, and `model` / `thinking` when set; live `activity` comes from `relay_list_live_agents()`) and any `diagnostics` for invalid `AGENTS.md` files, noting which specialists are currently `online` so renames or retirements do not disrupt running workers.
 2. **Audit Managed Trees**: Check `./.agents/` for `.pi-bolt-relay-managed.json` markers. Report every marker-bearing folder **and all descendants inside it** as package-owned and read-only, and exclude them from the change plan.
-3. **Inspect Candidate Profiles**: Call `relay_get_agent_profile({ slug })` on relevant existing specialists to inspect their `role`, `metadata`, `status`, and `skills` summaries (`{ name, description }`) without reading private bodies unnecessarily.
+3. **Inspect Candidate Profiles**: Call `relay_get_agent_profile({ slug })` on relevant existing specialists to inspect their `role`, `status`, `model`, `thinking`, `excludeExtensions`, `tools`, and `skills` summaries (`{ name, description }`) without reading private bodies unnecessarily.
 4. **Check Baseline Rulebooks**: Skim workspace `./AGENTS.md` (if present) and `./.agents/skills/` headers to prevent duplicating project-wide rules or already-shared skills.
 5. **Measure Overlap**: Estimate role overlap (`domain + owned files + lifecycle + durability horizon`) against existing specialists to pick the right operation in Phase 2.
 
@@ -67,7 +67,7 @@ Because `pi-bolt-relay` stacks `./.agents/<slug>/AGENTS.md` *after* the global r
 | Operation | Qualification Criteria | Action |
 | ----- | ----- | ----- |
 | `NO-OP` | An existing specialist already covers the capability and role cleanly. | Propose zero file writes; explain which `@<slug>` owns the work. |
-| `CREATE AGENT` | Distinct standing domain/lifecycle (`< 60%` overlap with every existing specialist) and passes the `Durable Role` gate (at least two plausible future assignments or one standing responsibility). | Mint `./.agents/<slug>/AGENTS.md` (strict frontmatter + optional `metadata` + lean body) and starter `./.agents/<slug>/skills/` only if needed. |
+| `CREATE AGENT` | Distinct standing domain/lifecycle (`< 60%` overlap with every existing specialist) and passes the `Durable Role` gate (at least two plausible future assignments or one standing responsibility). Exception: create `verifier` despite higher overlap when the overlapping specialist implements the work to be verified. | Mint `./.agents/<slug>/AGENTS.md` (strict frontmatter + optional `metadata` + lean body) and starter `./.agents/<slug>/skills/` only if needed. |
 | `UPGRADE AGENT` | Existing user-owned specialist owns the domain (`>= 60%` overlap) or `relay_list_agents()` flagged invalid frontmatter. | Re-read `./.agents/<slug>/AGENTS.md`; apply surgical `SEARCH/REPLACE` to fix frontmatter, tune `metadata`, tighten role boundaries, or add/upgrade an agent skill. |
 | `SPLIT AGENT` | Persona `AGENTS.md` exceeds `200` lines or mixes distinct domains/lifecycles. | Execute **Vertical Split** (extract procedures to `./.agents/<slug>/skills/`) or **Horizontal Split** (carve out a sibling `./.agents/<slug-b>/` with mutually exclusive `description` boundaries). |
 | `PROMOTE SKILL` | Same workflow is needed by the lead and/or `>= 2` specialists, or a user wants a custom project workflow alongside managed skills. | Move or create the skill under shared `./.agents/skills/<skill>/` (never inside a managed tree) and remove duplicates from individual agent `skills/` folders. |
@@ -80,7 +80,16 @@ Because `pi-bolt-relay` stacks `./.agents/<slug>/AGENTS.md` *after* the global r
    * Choose a non-reserved directory `<slug>` (not `main`, `lead`, or `skills`) matching frontmatter `name` (lowercase kebab-case; see `references/agent-blueprint.md`).
    * Craft `description` as a peer-routing contract (positive ownership + collaboration interfaces + negative delegation boundaries) because the lead and peer workers see *only* `description` + `metadata` + skill summaries via `relay_*` tools and never the `AGENTS.md` body.
    * Follow `references/coordination-norms.md` when choosing optional `metadata.model` and `metadata.thinking` (omit `metadata.model` by default for contributor portability) and encoding `relay_*` collaboration norms.
-   * **Verifier contract**: When the operation creates or upgrades the durable `verifier` specialist for independent verification, the persona MUST forbid editing repository files and task lists, committing, pushing, archiving, and spawning agents; MUST NOT verify work it implemented; and SHALL allow only running checks and the built program, with any scratch output kept in temporary locations. Omit `metadata.model` (no pinned model; a user may pin one later) and set `metadata.tools: ["-edit", "-write"]` to remove the edit and write tools while keeping the shell needed to run checks. This narrows the role but is not a guarantee: the shell and relay process tools can still write. Reports are short: a verdict, findings as `file:line` references or failing checks, anything unchecked named as incomplete, and no pasted diffs or logs. Sample frontmatter:
+   * **Verifier contract**: When the operation creates or upgrades the durable `verifier` specialist for independent verification, the persona MUST forbid editing repository files and task lists, committing, pushing, archiving, and spawning agents; MUST NOT verify work it implemented; and SHALL allow only running checks and the built program, with any scratch output kept in temporary locations. Omit `metadata.model` (no pinned model; a user may pin one later) and set `metadata.tools: ["-edit", "-write"]` to remove the edit and write tools while keeping the shell needed to run checks. This narrows the role but is not a guarantee: the shell and relay process tools can still write. Put this report form in the persona body, with no pasted diffs or logs; `PASS` means no finding of any severity and nothing unchecked:
+
+     ```text
+     VERDICT: PASS | FAIL | INCOMPLETE
+     CHECKS: <check> - <result>
+     FINDINGS: CRITICAL | WARNING | SUGGESTION - <file:line or failing check> - <problem>
+     NOT VERIFIED: <criterion, or none>
+     ```
+
+     Sample frontmatter:
 
      ```yaml
      ---
@@ -96,7 +105,7 @@ Because `pi-bolt-relay` stacks `./.agents/<slug>/AGENTS.md` *after* the global r
 Verify **every** check before completing:
 
 1. **Roster & Diagnostics Check**: Call `relay_list_agents()` and confirm every created/updated `<slug>` appears in `agents` with **zero** `diagnostics` entries for touched slugs.
-2. **Profile Exposure Check**: Call `relay_get_agent_profile({ slug })` for each created/updated agent and confirm `name`, `role`, `metadata`, and `skills` summaries render cleanly and unambiguously (no body leakage).
+2. **Profile Exposure Check**: Call `relay_get_agent_profile({ slug })` for each created/updated agent and confirm `name`, `role`, the declared metadata fields, and `skills` summaries render cleanly and unambiguously (no body leakage).
 3. **Manual Fallback (When Relay Tools Are Unavailable)**: Confirm the directory `<slug>` is valid and not reserved (`main`, `lead`, `skills`), frontmatter opens/closes with `---` and satisfies the exact schema and YAML quoting rules in `references/agent-blueprint.md`, every skill has a non-empty `description`, and body stays `<= 200` lines.
 4. **Traceability**: Report each mutated path and operation (`CREATED`, `UPGRADED`, `SPLIT`, `PROMOTED`, `RETIRED`), reminding the lead that any updated running worker should be restarted via `relay_despawn_agent({ handle })` + `relay_spawn_agent({ slug })` to pick up new frontmatter or skills.
 
@@ -115,7 +124,7 @@ Load bundled reference docs on demand using bare skill-relative paths when deepe
 
 * **Missing or Invalid Frontmatter Blocks Spawning**: *Symptom*: `relay_spawn_agent({ slug })` fails or `relay_list_agents()` skips the specialist with a diagnostic warning. *Remedy*: Verify `name`, `description`, and optional `metadata.{model,thinking}` satisfy `references/agent-blueprint.md` with zero XML tags.
 * **Unquoted YAML Special Characters**: *Symptom*: Valid-looking `description` containing `: ` (colon-space) or leading `#`, `[`, `{`, `@` fails YAML parsing. *Remedy*: Quote `description` in double or single quotes whenever it contains YAML punctuation or `: `.
-* **Bare Model Name Without Provider**: *Symptom*: `metadata.model: claude-sonnet-4-5` fails validation. *Remedy*: Always specify `<provider>/<model>` (or multi-segment `<provider>/<org>/<model>`), or omit `metadata.model` to inherit Pi's default model.
+* **Unknown Model Name**: *Symptom*: `relay_spawn_agent({ slug })` aborts with `Unknown model`. *Remedy*: Use `<provider>/<model>` (or multi-segment `<provider>/<org>/<model>`) or a model id the host knows, or omit `metadata.model` to inherit the default model.
 * **Silent Roster Skips (Zero Diagnostics)**: *Symptom*: A new folder or skill never appears in `relay_list_agents()` and produces no diagnostic warning. *Remedy*: Check for uppercase/invalid directory names (must match `/^[a-z0-9][a-z0-9_-]{0,63}$/`), symlinks resolving outside `./.agents/`, or `SKILL.md` files missing a frontmatter `description`.
 * **Invisible Private Body Causes Misrouted Tasks**: *Symptom*: The lead or peers message the wrong specialist because ownership rules were placed only in the `AGENTS.md` body. *Remedy*: Put primary ownership and explicit `"Do NOT assign ..."` boundaries directly inside frontmatter `description`.
 * **Duplicate Workspace Rules Bloat Context**: *Symptom*: Agent `AGENTS.md` copies build/test commands or repo conventions already in `./AGENTS.md`. *Remedy*: Delete duplicates; `pi-bolt-relay` always stacks workspace `./AGENTS.md` before the worker body.

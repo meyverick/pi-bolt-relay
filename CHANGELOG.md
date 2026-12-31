@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Lead skills: state the fields `relay_list_agents` really returns (live `activity` comes from `relay_list_live_agents`) and stop claiming bare model names fail validation.
 - An empty or blank `PI_RELAY_MAX_AUTO_TURNS` now falls back to the default 150 instead of disabling autonomous wakeups (`0` still disables them).
 
 ## [0.1.4] - 2026-12-28

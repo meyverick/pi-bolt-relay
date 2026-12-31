@@ -131,6 +131,18 @@ describe("packaged resources", () => {
     }
   });
 
+  test("lead skills describe the roster tools and model rules as implemented", () => {
+    const authoring = LEAD_SKILL_FILES["relay-authoring/SKILL.md"] ?? "";
+    const staffing = LEAD_SKILL_FILES["relay-staffing/SKILL.md"] ?? "";
+    for (const text of [authoring, staffing]) {
+      expect(text).not.toContain("`launch`");
+      expect(text).toContain("relay_list_live_agents()");
+    }
+    expect(authoring).not.toContain("Bare Model Name Without Provider");
+    expect(authoring).toContain("VERDICT: PASS | FAIL | INCOMPLETE");
+    expect(authoring).toContain("create `verifier` despite higher overlap");
+  });
+
   test("lead persona and relay-tasking delegate verification to a verifier", () => {
     expect(LEAD_PERSONA_TEXT).toContain("A question that starts no delivery is answered directly.");
     expect(LEAD_PERSONA_TEXT).toContain(
@@ -156,6 +168,13 @@ describe("packaged resources", () => {
     expect(tasking).toContain("must not verify work it implemented");
     expect(tasking).toContain("If no verifier is available, the lead verifies the work itself as before");
     expect(tasking).toContain("The verifier gets its own conversation");
+    expect(tasking).toContain("unread_only: true");
+    expect(tasking).toContain("edit no repository files");
+    expect(tasking).toContain("one that is `online`");
+    expect(tasking).toContain("run the project's workspace checks yourself once before reporting completion");
+    expect(tasking).toContain("`activity` with `relay_list_live_agents()`");
+    expect(LEAD_PERSONA_TEXT).toContain("unread_only: true");
+    expect(LEAD_PERSONA_TEXT).toContain("A verifier is available when it is online.");
     expect(tasking).not.toContain("The specialist's report alone is not proof");
     expect(tasking).not.toContain("Once the specialist reports completion, re-run");
   });
@@ -174,19 +193,26 @@ describe("packaged resources", () => {
     );
     expect(apply).toContain("without re-running checks, re-reading the diff, or reading the action log");
     expect(apply).toContain("an incomplete verdict names the criterion that could not be checked");
-    expect(apply).toContain("an incomplete reply names the unchecked criterion");
     expect(apply).toContain("fresh subagent");
     expect(apply).toContain("no inherited conversation");
     expect(apply).toContain("no model override");
     expect(apply).toContain("told to edit nothing");
-    expect(apply).toContain("without one, perform the final audit yourself");
+    expect(apply).toContain("Without a subagent tool (an optional plugin), perform the final audit yourself");
+    expect(apply).toContain("do not audit the same diff twice");
     expect(apply).toContain("one shared 10-round counter");
     expect(apply).toContain(
       "counts every fix round raised by the verifier, by the final audit, and by the lead's own pre-commit check run",
     );
-    expect(apply).toContain("audit per `openspec-verify-change`");
+    expect(apply).toContain("audit the whole change per `openspec-verify-change`");
     expect(apply).toContain("Completeness, Correctness, and Coherence against the artifacts");
-    expect(apply).toContain("`CRITICAL` / `WARNING` / `SUGGESTION` plus anything `Not verified`");
+    expect(apply).toContain("VERDICT: PASS | FAIL | INCOMPLETE");
+    expect(apply).toContain("NOT VERIFIED: <criterion, or none>");
+    expect(apply).toContain("edit no repository files");
+    expect(apply).toContain("a wave brief covers only that wave's tasks and their requirements");
+    expect(apply).toContain("accept a `PASS` without re-running them");
+    expect(apply).toContain("unless it implements any part of the change");
+    expect(apply).toContain("unread_only: true");
+    expect(apply).toContain("`git status` for partial edits");
     expect(apply).toContain("Spawn the verifier if it is not online");
     expect(apply).toContain(
       "Workspace checks pass cleanly with no out-of-scope edits (as reported by the verifier, or by your own run in the fallback)",
@@ -199,8 +225,8 @@ describe("packaged resources", () => {
     expect(apply).toContain("run the project's workspace checks yourself once");
     expect(apply).toContain("including the verifier");
     const phase5 = apply.slice(apply.indexOf("## Phase 5"), apply.indexOf("## Phase 6"));
-    expect(phase5).toContain("The brief requires the same short report as the verifier's");
-    expect(phase5).toContain("anything `Not verified`, and no pasted diffs or logs");
+    expect(phase5).toContain("give the same verification brief to a fresh subagent (not a `relay_*` worker)");
+    expect(phase6).toContain("enters Phase 5 at Step 4");
     expect(phase5).toContain("Once the implementers report, loop back to Step 1, which briefs the verifier");
     expect(apply).not.toContain("The verifier re-verifies the updated work");
     const wiki = readFileSync(join(packageRoot, "wiki", "agents-and-skills.md"), "utf8");

@@ -6,7 +6,7 @@ Guidance for crafting unambiguous peer-routing `description` fields, choosing `m
 
 ## 1. Crafting High-Signal `description` (`role`) Contracts
 
-The lead and peer workers calling `relay_list_agents()` or `relay_get_agent_profile({ slug })` **never** see the `AGENTS.md` body—they only see `slug`, `name`, `role` (your `description`), `metadata`, live `status`/`activity`, `foreground` (on the active foreground persona), and `skills` summaries.
+The lead and peer workers calling `relay_list_agents()` or `relay_get_agent_profile({ slug })` **never** see the `AGENTS.md` body—they only see `slug`, `name`, `role` (your `description`), `model` / `thinking` when set, `status`, `foreground` (on the active foreground persona), and `skills` summaries (the profile adds `excludeExtensions` and `tools`).
 
 Write every specialist's `description` with three components inside `<= 1,024` characters (zero XML tags; quote the scalar if it contains `: ` or leading YAML punctuation):
 
@@ -38,7 +38,8 @@ Write every specialist's `description` with three components inside `<= 1,024` c
 `pi-bolt-relay` exposes native `relay_*` tools with role-scoped visibility (caller identity always comes from the bound session, never from tool arguments):
 
 * **Discovery (All Sessions)**:
-  * `relay_list_agents()` — Inspect the foreground session (`@lead` or `@main`, annotated with its coordinator alias and `foreground: true` when running as `lead`) plus every valid `./.agents/<slug>/` specialist (`slug`, `name`, `role`, `skills`, `metadata`, `status: "online" | "not_spawned"`, `activity: "idle" | "working"`, `is_self`, and `diagnostics`).
+  * `relay_list_agents()` — Inspect the foreground session (`@lead` or `@main`, annotated with its coordinator alias and `foreground: true` when running as `lead`) plus every valid `./.agents/<slug>/` specialist (`slug`, `name`, `role`, `skills`, `model` / `thinking` when set, `status: "online" | "not_spawned"`, `is_self`) and any `diagnostics`.
+  * `relay_list_live_agents()` — List live participants with `activity: "idle" | "working"`.
   * `relay_get_agent_profile({ slug })` — Read one specialist's detailed skill descriptions and metadata without exposing its `AGENTS.md` body. Both `main` and `lead` resolve to the foreground session.
 * **Lifecycle (Lead Only)**:
   * `relay_spawn_agent({ slug })` — Launch a specialist worker (at most one active instance per slug) using its `AGENTS.md` `metadata` (`model`, `thinking`, `excludeExtensions`, `tools`). Only the coordinator may use `relay_spawn_agent` and `relay_despawn_agent`; workers that call them are refused.
