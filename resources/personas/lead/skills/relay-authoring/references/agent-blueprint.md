@@ -17,7 +17,7 @@ Exact specification, language-agnostic template, admission examples, and split m
 | `metadata.model` | No | Non-empty `<provider>/<model>` string with one or more `/` segments (for example `anthropic/claude-sonnet-4-5` or `openrouter/anthropic/claude-sonnet-4-5`), or a bare `<modelId>`; no whitespace, no XML tags, no empty segments. Omit to inherit Pi-Bolt's configured default model. |
 | `metadata.thinking` | No | One of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. Omit to inherit Pi-Bolt's configured default thinking level. |
 | `metadata.excludeExtensions` | No | Optional list of non-empty strings (extension names or paths) the spawned worker must not load. Omit for the allow-all default (every installed user extension loads). Block sequence (`- item`) and flow sequence (`[a, b]`) forms are accepted; duplicates are removed. |
-| `metadata.tools` | No | Optional list of non-empty strings allowlisting the built-in tools available to the worker. Omit for the default (all built-in tools). Block and flow sequence forms are accepted; duplicates are removed. |
+| `metadata.tools` | No | Optional list of non-empty strings in one of two forms, never mixed: a plain allowlist of built-in tools available to the worker (`relay_*` tools are always retained), or modifiers only (`+name` / `-name`, applied to the default tools). Omit for the default (all built-in tools). Block and flow sequence forms are accepted; duplicates are removed. |
 
 * Frontmatter MUST begin on line 1 with `---` and close with `---`.
 * **YAML Quoting**: Quote `description` (or any scalar) whenever it contains `: ` (colon-space), leading `#`, `[...]`, `{...}`, or leading `@` so the YAML parser does not reject it as a nested mapping or tag.

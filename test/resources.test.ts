@@ -132,6 +132,7 @@ describe("packaged resources", () => {
   });
 
   test("lead persona and relay-tasking delegate verification to a verifier", () => {
+    expect(LEAD_PERSONA_TEXT).toContain("A question that starts no delivery is answered directly.");
     expect(LEAD_PERSONA_TEXT).toContain(
       "An implementer's report is never proof; a passing verifier report is.",
     );
@@ -172,6 +173,8 @@ describe("packaged resources", () => {
       "only partly reported, end your turn without dispatching the verifier or inspecting",
     );
     expect(apply).toContain("without re-running checks, re-reading the diff, or reading the action log");
+    expect(apply).toContain("an incomplete verdict names the criterion that could not be checked");
+    expect(apply).toContain("an incomplete reply names the unchecked criterion");
     expect(apply).toContain("fresh subagent");
     expect(apply).toContain("no inherited conversation");
     expect(apply).toContain("no model override");

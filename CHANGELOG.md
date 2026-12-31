@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Lead delegation now routes verification through an independent `verifier` specialist (implementers report to the lead, the lead sends one verification brief per wave, and a passing verifier report counts as proof), staffs verification capacity for deliveries that change files, audits with a fresh subagent (lead fallback), keeps one shared 10-round verify-fix budget, and runs the workspace checks once before committing.
 - The autonomous wakeup cap now defaults to 150 consecutive turns (was 40); `PI_RELAY_MAX_AUTO_TURNS` still overrides it.
 
+### Fixed
+
+- An empty or blank `PI_RELAY_MAX_AUTO_TURNS` now falls back to the default 150 instead of disabling autonomous wakeups (`0` still disables them).
+
 ## [0.1.4] - 2026-12-28
 
 ### Fixed

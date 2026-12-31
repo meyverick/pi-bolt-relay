@@ -143,6 +143,8 @@ describe("resolveMaxAutoTurns", () => {
     expect(resolveMaxAutoTurns({})).toBe(150);
     expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "7" })).toBe(7);
     expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "0" })).toBe(0);
+    expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "" })).toBe(150);
+    expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "   " })).toBe(150);
     expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "nope" })).toBe(150);
     expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "-3" })).toBe(150);
     expect(resolveMaxAutoTurns({ PI_RELAY_MAX_AUTO_TURNS: "2.5" })).toBe(150);

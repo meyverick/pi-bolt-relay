@@ -74,7 +74,7 @@ export function resolveMaxAutoTurns(
     return Number.isInteger(override) && override >= 0 ? override : DEFAULT_MAX_AUTO_TURNS;
   }
   const raw = env[ENV_MAX_AUTO_TURNS];
-  if (raw === undefined) return DEFAULT_MAX_AUTO_TURNS;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_MAX_AUTO_TURNS;
   const parsed = Number(raw);
   if (!Number.isInteger(parsed) || parsed < 0) return DEFAULT_MAX_AUTO_TURNS;
   return parsed;

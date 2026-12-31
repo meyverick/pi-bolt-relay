@@ -29,7 +29,7 @@ Write every specialist's `description` with three components inside `<= 1,024` c
 
 * **Omit `metadata.model` by default**: Shared repositories run across different contributor provider setups. Omitting `model` lets each spawned worker inherit Pi's configured default model safely. Pin `metadata.model` (in `<provider>/<model>` or `<provider>/<org>/<model>` format) only when a role explicitly requires a specific model.
 * **Pin `metadata.thinking` intentionally**: Omit `thinking` for routine implementation roles to inherit the user's default; set `high` or `xhigh` for specialists doing deep architecture, security/performance auditing, or tricky concurrency work, and `low` or `minimal` for fast mechanical tasks.
-* **Omit `metadata.excludeExtensions` and `metadata.tools` by default**: Workers inherit every installed user extension and all built-in tools (allow-all). Set `metadata.excludeExtensions` (extension names or paths) only to opt a role out of specific extensions with which it must not run, and `metadata.tools` (built-in tool names) only to deliberately narrow a role's tool surface. Both accept block or flow YAML sequences.
+* **Omit `metadata.excludeExtensions` and `metadata.tools` by default**: Workers inherit every installed user extension and all built-in tools (allow-all). Set `metadata.excludeExtensions` (extension names or paths) only to opt a role out of specific extensions with which it must not run, and `metadata.tools` only to deliberately narrow a role's tool surface, in one of two forms never mixed: a plain allowlist of built-in tool names (`relay_*` tools are always retained so the worker can reply), or modifiers only (`+name` / `-name`, applied to the default tools). Both accept block or flow YAML sequences.
 
 ---
 
