@@ -14,7 +14,7 @@ Pi-Bolt Relay is an opt-in multi-agent coordination extension for pi-bolt. Ordin
 
 - [Getting started](getting-started.md) — install from source, compile in, first relay session, and the starter team example.
 - [Architecture](architecture.md) — dormancy, the controller, workers, and the supervisor sidecar at a glance.
-- [Agents and skills](agents-and-skills.md) — persona frontmatter, roster rules, skill tiers, and managed-file reconciliation.
+- [Agents and skills](agents-and-skills.md) — persona frontmatter, roster rules, skill tiers, and packaged lead resources.
 - [Messaging and wakeups](messaging-and-wakeups.md) — the `relay_*` coordination tools, cursors, wakeup coalescing, and the action log.
 - [Process supervision](process-supervision.md) — the five process tools, lifetimes, watches, and sidecar binary resolution/publishing.
 - [Verification](verification.md) — what the check lanes prove, and what is honestly still unverified.

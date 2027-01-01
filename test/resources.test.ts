@@ -83,6 +83,26 @@ describe("packaged resources", () => {
     }
   });
 
+  test("lead persona and skills carry no managed-folder rules (reserved slugs stay)", () => {
+    const texts = [
+      LEAD_PERSONA_TEXT,
+      LEAD_SKILL_FILES["relay-apply/SKILL.md"] ?? "",
+      LEAD_SKILL_FILES["relay-authoring/SKILL.md"] ?? "",
+      LEAD_SKILL_FILES["relay-authoring/references/agent-blueprint.md"] ?? "",
+      LEAD_SKILL_FILES["relay-staffing/SKILL.md"] ?? "",
+    ];
+    for (const text of texts) {
+      expect(text).not.toContain(".pi-bolt-relay-managed.json");
+      expect(text).not.toContain("package-managed");
+      expect(text).not.toContain("Managed Folders Read-Only");
+      expect(text).not.toContain("managed-folder");
+    }
+    // The reserved-slug rules survive: lead/main/skills cannot be spawned.
+    const authoring = LEAD_SKILL_FILES["relay-authoring/SKILL.md"] ?? "";
+    expect(authoring).toContain("Reserved Slugs");
+    expect(authoring).toContain("`lead` (the packaged foreground coordinator persona)");
+  });
+
   test("RELAY-AGENTS.md documents the native relay_* tools", () => {
     for (const tool of [
       "relay_list_agents",

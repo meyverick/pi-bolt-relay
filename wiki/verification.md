@@ -10,19 +10,19 @@ status: draft
 
 ## Check lanes
 
-`bun run check` in `modules/pi-bolt-relay/` runs, in order:
+`bun run check` in `packages/pi-bolt-relay/` runs, in order:
 
 1. **format** — Biome format check plus `cargo fmt --check` for the supervisor.
 2. **lint** — embedded-resource generation, Biome lint, `tsc --noEmit`, and `cargo clippy --all-targets -- -D warnings`.
 3. **test** — generation, a fresh Cargo build of the sidecar (`scripts/build-supervisor.ts`), the full Bun test suite, and `cargo test`.
 4. **build** — generation, split-ESM `tsc` emit to `dist/`, the Cargo build, and the AOT-readiness audit (`scripts/aot-audit.ts`, also runnable standalone as `bun run aot`): zero top-level value imports of `@earendil-works/pi-coding-agent` (TS AST scan; the single lazy dynamic import inside the worker manager is allowed and reported), every `dist/*.js` below 256 KB, no static host import in built output, the `messages: "read-only"` package contract, and a runtime probe that drives the built extension against deep-frozen host messages/entries.
-5. **smoke** — loads the built `dist` entrypoint against a fake host and proves: dormancy without `--relay` (zero tools, zero writes), activation with tools/persona/reconciliation/roster privacy, a real worker spawn/wake/despawn against a faux provider, and a supervised launch/read/list/stop against the real sidecar.
+5. **smoke** — loads the built `dist` entrypoint against a fake host and proves: dormancy without `--relay` (zero tools, zero writes), activation with tools/persona/writes-nothing/roster privacy, a real worker spawn/wake/despawn against a faux provider, and a supervised launch/read/list/stop against the real sidecar.
 
-The workspace harness (`modules/scripts/check.ts`) discovers this package and runs the same `format`/`lint`/`test`/`build` scripts plus `scripts/smoke.ts`. Tests against the real sidecar fail — never skip — when the binary is missing, and the test lane builds it first so a clean clone is covered.
+The workspace harness (`scripts/check.rs` at the workspace root) discovers this package and runs the same `format`/`lint`/`test`/`build` scripts plus `scripts/smoke.ts`. Tests against the real sidecar fail — never skip — when the binary is missing, and the test lane builds it first so a clean clone is covered.
 
 ## What the tests exercise
 
-- **Unit:** frontmatter/roster validation and privacy, reconciliation (trusted, foreign, drift, symlink, untrusted, home-directory guard), conversations (isolation, independent cursors), action log (ring eviction, filters, pagination), wakeups (settle coalescing, cap, abort pause/resume), tool schemas and identity non-spoofing, sidecar client (lazy spawn, lookup precedence, crash recovery) with a fake binary, process policy (cursors, watch routing, lifetimes, input serialization) with a stub client, and UI renderers (frozen line builders, cached components).
+- **Unit:** frontmatter/roster validation and privacy, old-copy cleanup (unchanged copies removed incl. CRLF-only and CRLF-source hashes, edited/foreign/linked copies kept, untrusted projects untouched, home-directory guard; a trusted start writes nothing new into the project), conversations (isolation, independent cursors), action log (ring eviction, filters, pagination), wakeups (settle coalescing, cap, abort pause/resume), tool schemas and identity non-spoofing, sidecar client (lazy spawn, lookup precedence, crash recovery) with a fake binary, process policy (cursors, watch routing, lifetimes, input serialization) with a stub client, and UI renderers (frozen line builders, cached components).
 - **Real SDK integration:** actual `createAgentSession`/`DefaultResourceLoader`/`SessionManager` from `@earendil-works/pi-coding-agent` 1.10.0 with faux model providers — end-to-end coordinator↔worker messaging with linked session headers, allow-all extension inheritance, `excludeExtensions` opt-out in all naming forms, `metadata.tools` allowlists that still permit replies, untrusted-project isolation (no project extensions/skills reach workers), built-relay-installed stripping with concurrent spawns (exactly one relay tool set, no nested hub), `session_shutdown` emission to worker extensions, unknown-model spawn failure, and reload isolation (workers disposed, clean re-activation).
 - **Real sidecar integration:** pipe/PTY launch through the policy (cursor reads, streams, search, line/EOF input semantics, menu key handling with clean snapshots), and a host-`SIGKILL` test proving a TERM-ignoring grandchild group and the sidecar itself do not survive.
 - **Rust:** `cargo test` covers protocol framing, containment, literal argv, PTY/screen behavior, quotas/eviction reporting, watches and probes, and EOF/shutdown teardown.

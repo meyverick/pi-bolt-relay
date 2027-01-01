@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The lead persona, the four lead skills and the shared relay instructions now always come from the installed package. Nothing is written into the project on trusted or untrusted starts, so upgrades take effect on the next start.
+- Flat lead skills placed directly in `.agents/lead/skills/` need a unique frontmatter `name:` — Pi names nameless flat files after their parent folder, so only the first one loads.
+- **Breaking**: a project `.agents/lead/AGENTS.md` no longer replaces or extends the packaged lead persona. It is ignored with a warning that names the file and left unchanged; put project rules in the workspace `AGENTS.md`. The user's own skills under `.agents/lead/skills/` still load beside the packaged ones, through Pi's own skill loader (packaged paths first, so Pi's collision rules keep the packaged copy on a name clash).
+
+### Removed
+
+- Unchanged copies written into projects by earlier versions (`.agents/RELAY-AGENTS.md` and managed `.agents/lead/skills/` folders, including their markers) are deleted on the first trusted start after upgrading, including line-ending-only differences in either direction (CRLF checkouts, CRLF-written copies, and LF copies with CRLF-source markers); folders emptied by that removal are removed. Edited, unmarked or linked copies are kept — edited copies with a warning that they are no longer used — and never load.
+
 ## [0.2.0] - 2026-12-31
 
 ### Changed

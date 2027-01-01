@@ -9,7 +9,7 @@ Copy-ready .agents/ starter library demonstrating the delivery workflow powered 
   - @frontend (.agents/frontend/AGENTS.md) — Language-agnostic client/UI/interaction specialist.
 - Shared example skill (.agents/skills/):
   - relay-propose — Planning-only multi-change OpenSpec generator creating one validated change per required specialist with Owner, Depends on, and shared interface contracts.
-- Coordinator suite (provided by pi-bolt-relay inside the packaged lead persona, reconciled into trusted projects on relay start):
+- Coordinator suite (provided by the installed pi-bolt-relay package; nothing is written into the project):
   - The lead persona — Coordinator identity that runs the discover, staff, task, verify, and despawn loop.
   - relay-authoring — Approval-gated roster authoring and upgrades.
   - relay-staffing — Read-only roster audit producing Ready / Needs Upgrade / Missing Role.
@@ -22,7 +22,7 @@ Ensure the target repository has OpenSpec initialized and the OpenSpec skills av
 
 pi-bolt --relay
 
-On the first trusted relay start, pi-bolt-relay reconciles its managed lead skills into ./.agents/lead/skills/ (marked with .pi-bolt-relay-managed.json) and the shared instructions into ./.agents/RELAY-AGENTS.md. Files without a valid ownership marker are always preserved.
+The packaged lead persona, lead skills and shared instructions come from the installed package and are never written into the project. On the first trusted relay start after upgrading, unchanged copies written by earlier versions are removed; edited or foreign files are always preserved. Your own skills under ./.agents/lead/skills/ load beside the packaged ones.
 
 ## Delivery workflow
 

@@ -30,22 +30,18 @@ import {
   reconcileRelayResources,
   RELAY_INSTRUCTIONS_FILE,
   RELAY_INSTRUCTIONS_LABEL,
-  type RelayInstructionsResolution,
   resolveProjectRoot,
 } from "./reconcile.js";
 import {
   type AgentPersona,
   type AgentSkillSummary,
   FOREGROUND_HANDLE,
-  discoverAgentSkillSummaries,
-  resolveProjectLeadPersona,
-  resolveProjectLeadSkillsDir,
+  resolveProjectLeadSkills,
 } from "./roster.js";
 import { resolvePackagedLeadSkillsDir } from "./package-root.js";
 import { RELAY_FLAG, RELAY_PERSONA_ENTRY_TYPE, readRememberedPersonaSlug } from "./index.js";
 import {
   type RelayDespawnResult,
-  type RelayForegroundInfo,
   type RelayWorkerHost,
   type TypeboxType,
   registerRelayTools,
@@ -55,7 +51,8 @@ import { ProcessPolicy, type PendingProcessEvent } from "./process-policy.js";
 import { SidecarClient } from "./sidecar-client.js";
 import { registerProcessTools } from "./tools-process.js";
 import { RELAY_NUDGE_CUSTOM_TYPE, WakeupCoordinator } from "./wakeups.js";
-import { join } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 
 export const PACKAGED_LEAD_LABEL = "pi-bolt-relay:personas/lead/AGENTS.md";
 
@@ -76,9 +73,47 @@ export type RelayControllerDeps = {
 };
 
 type ResolvedLeadSkills = {
-  readonly dir: string;
-  readonly source: "project" | "packaged";
+  readonly packagedDir?: string;
+  readonly projectSkillsDir?: string;
+  readonly userPaths: readonly string[];
 };
+
+/** Foreground info with mutable skills: replaced from Pi's loaded skills at before_agent_start. */
+type MutableForegroundInfo = {
+  handle: string;
+  name: string;
+  role: string;
+  model?: string;
+  thinking?: string;
+  skills: AgentSkillSummary[];
+};
+
+function canonicalLeadPath(path: string): string {
+  let canonical = path;
+  try {
+    canonical = typeof realpathSync.native === "function" ? realpathSync.native(path) : realpathSync(path);
+  } catch {
+    canonical = resolve(path);
+  }
+  return process.platform === "win32" ? canonical.toLowerCase() : canonical;
+}
+
+function isUnderLeadRoot(root: string, filePath: string): boolean {
+  const canonicalRoot = canonicalLeadPath(root);
+  const canonicalFile = canonicalLeadPath(filePath);
+  if (canonicalFile === canonicalRoot || canonicalFile.startsWith(`${canonicalRoot}${sep}`)) return true;
+  // Also accept the path as Pi reports it (unresolved): a skill linked
+  // INTO the lead folder from elsewhere inside .agents/ loads in Pi
+  // under its contributed lexical path. Escaping links stay refused
+  // at contribution time, so they never reach the loaded set.
+  const lexical = (p: string): string => {
+    const resolvedPath = resolve(p).split("/").join(sep);
+    return process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
+  };
+  const lexicalRoot = lexical(root);
+  const lexicalFile = lexical(filePath);
+  return lexicalFile === lexicalRoot || lexicalFile.startsWith(`${lexicalRoot}${sep}`);
+}
 
 function loadPackagedLeadPersona(): AgentPersona | undefined {
   const parsed = parseAndValidateAgentFrontmatter(LEAD_PERSONA_TEXT);
@@ -122,7 +157,7 @@ export class RelayController {
   private processPolicy: ProcessPolicy | undefined;
   private persona: AgentPersona | undefined;
   private leadSkills: ResolvedLeadSkills | undefined;
-  private instructions: RelayInstructionsResolution | undefined;
+  private foregroundInfo: MutableForegroundInfo | undefined;
   private lastCtx: ExtensionContext | undefined;
   private activity: "idle" | "working" = "idle";
 
@@ -268,21 +303,20 @@ export class RelayController {
 
     if (trusted) {
       try {
-        const reconciled = reconcileRelayResources({
+        reconcileRelayResources({
           cwd: ctx.cwd,
           trusted: true,
           relayAgentsText: RELAY_AGENTS_TEXT,
           leadSkillFiles: LEAD_SKILL_FILES,
-          warn: (message) => this.writeStderr(`${message}\n`),
+          warn: (message) => this.warn(ctx, message),
         });
-        this.instructions = reconciled.instructions;
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
-        this.writeStderr(`pi-bolt-relay: project reconciliation failed: ${detail}\n`);
+        this.warn(ctx, `Project cleanup of old relay copies failed: ${detail}`);
       }
     }
 
-    const persona = this.resolveCoordinatorPersona(ctx, trusted, explicit);
+    const persona = this.resolveCoordinatorPersona(ctx, trusted);
     if (!persona) {
       this.lastCtx = undefined;
       return false;
@@ -334,18 +368,18 @@ export class RelayController {
     });
 
     this.leadSkills = this.resolveLeadSkills(ctx, trusted);
-    const foregroundSkills =
-      this.leadSkills?.source === "project"
-        ? discoverAgentSkillSummaries(this.leadSkills.dir)
-        : embeddedLeadSkillSummaries();
-    const foreground: RelayForegroundInfo = {
+    // Preliminary summaries are the packaged subset; at the first
+    // before_agent_start they are replaced by the skills Pi actually
+    // loaded for this session (see updateLeadSkillSummaries).
+    const foreground: MutableForegroundInfo = {
       handle: FOREGROUND_HANDLE,
       name: persona.name,
       role: persona.role,
       ...(persona.metadata.model !== undefined ? { model: persona.metadata.model } : {}),
       ...(persona.metadata.thinking !== undefined ? { thinking: persona.metadata.thinking } : {}),
-      skills: foregroundSkills,
+      skills: embeddedLeadSkillSummaries(),
     };
+    this.foregroundInfo = foreground;
 
     // Process supervision is armed only on an explicit --relay start in a
     // trusted project. The sidecar itself stays lazy (first launch spawns
@@ -461,38 +495,26 @@ export class RelayController {
     this.emitStateChange();
   }
 
-  private resolveCoordinatorPersona(
-    ctx: ExtensionContext,
-    trusted: boolean,
-    explicit: boolean,
-  ): AgentPersona | undefined {
+  private resolveCoordinatorPersona(ctx: ExtensionContext, trusted: boolean): AgentPersona | undefined {
     const packaged = loadPackagedLeadPersona();
-    if (!trusted) {
-      if (!packaged) {
-        this.failStartup(ctx, "pi-bolt-relay: packaged lead persona is unavailable.\n");
-        return undefined;
-      }
-      return packaged;
-    }
-
-    const result = resolveProjectLeadPersona(ctx.cwd);
-    if (result.ok) {
-      return result.persona;
-    }
-    if (result.reason === "invalid_frontmatter") {
-      if (explicit) {
-        this.failStartup(ctx, `Invalid lead persona in ${ctx.cwd}: ${result.errors.join("; ")}\n`);
-        return undefined;
-      }
-      this.warn(
-        ctx,
-        `Project lead persona is invalid (${result.errors.join("; ")}); using the packaged lead persona.`,
-      );
-      return packaged;
-    }
     if (!packaged) {
       this.failStartup(ctx, "pi-bolt-relay: packaged lead persona is unavailable.\n");
       return undefined;
+    }
+    if (trusted) {
+      const projectPersonaPath = join(resolveProjectRoot(ctx.cwd), ".agents", FOREGROUND_HANDLE, "AGENTS.md");
+      let present = true;
+      try {
+        lstatSync(projectPersonaPath);
+      } catch {
+        present = false;
+      }
+      if (present) {
+        this.warn(
+          ctx,
+          `Project lead persona at ${projectPersonaPath} is ignored; the packaged lead persona is used instead.`,
+        );
+      }
     }
     return packaged;
   }
@@ -525,31 +547,70 @@ export class RelayController {
     }
   }
 
-  private resolveLeadSkills(ctx: ExtensionContext, trusted: boolean): ResolvedLeadSkills | undefined {
-    if (trusted) {
-      const projectDir = resolveProjectLeadSkillsDir(ctx.cwd);
-      if (projectDir) {
-        return { dir: projectDir, source: "project" };
-      }
-    }
+  private resolveLeadSkills(ctx: ExtensionContext, trusted: boolean): ResolvedLeadSkills {
     const packagedDir = this.deps.packagedLeadSkillsDir ?? resolvePackagedLeadSkillsDir();
-    if (packagedDir) {
-      return { dir: packagedDir, source: "packaged" };
+    let userPaths: readonly string[] = [];
+    let projectSkillsDir: string | undefined;
+    if (trusted) {
+      const resolved = resolveProjectLeadSkills(ctx.cwd, {
+        warn: (message) => this.warn(ctx, message),
+      });
+      userPaths = resolved.paths;
+      projectSkillsDir = resolved.skillsDir;
     }
-    return undefined;
+    return {
+      ...(packagedDir !== undefined ? { packagedDir } : {}),
+      ...(projectSkillsDir !== undefined ? { projectSkillsDir } : {}),
+      userPaths,
+    };
+  }
+
+  /**
+   * Replace the roster's lead skills with what Pi actually loaded
+   * (systemPromptOptions.skills at before_agent_start — complete even
+   * for disable-model-invocation skills and when skill commands are
+   * disabled), filtered to the packaged and project lead folders.
+   * Runs before the first model turn, so the roster is already right
+   * when the lead or a worker first calls the relay tools.
+   */
+  private updateLeadSkillSummaries(
+    loadedSkills: readonly { name: string; description: string; filePath: string }[] | undefined,
+  ): void {
+    if (!this.foregroundInfo || !this.leadSkills || !Array.isArray(loadedSkills)) return;
+    const roots = [this.leadSkills.packagedDir, this.leadSkills.projectSkillsDir].filter(
+      (dir): dir is string => dir !== undefined,
+    );
+    const byName = new Map<string, AgentSkillSummary>();
+    for (const skill of loadedSkills) {
+      const { name, description, filePath } = skill;
+      if (
+        typeof name !== "string" ||
+        name === "" ||
+        typeof description !== "string" ||
+        description === "" ||
+        typeof filePath !== "string" ||
+        filePath === "" ||
+        !roots.some((root) => isUnderLeadRoot(root, filePath))
+      ) {
+        continue;
+      }
+      if (!byName.has(name)) byName.set(name, { name, description });
+    }
+    this.foregroundInfo.skills = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
   onResourcesDiscover(ctx: ExtensionContext): ResourcesDiscoverResult | undefined {
     if (!this.activeFlag || !this.leadSkills) return undefined;
-    if (this.leadSkills.source === "project" && !ctx.isProjectTrusted()) {
-      return undefined;
-    }
-    return { skillPaths: [this.leadSkills.dir] };
+    const skillPaths: string[] = [];
+    if (this.leadSkills.packagedDir !== undefined) skillPaths.push(this.leadSkills.packagedDir);
+    if (ctx.isProjectTrusted()) skillPaths.push(...this.leadSkills.userPaths);
+    return skillPaths.length > 0 ? { skillPaths } : undefined;
   }
 
   onBeforeAgentStart(event: BeforeAgentStartEvent, ctx: ExtensionContext): void {
     this.lastCtx = ctx;
     if (!this.activeFlag) return;
+    this.updateLeadSkillSummaries(event.systemPromptOptions?.skills);
     if (event.messageType === "user") {
       this.wakeups?.resetAutoTurns();
     }
@@ -558,20 +619,10 @@ export class RelayController {
   }
 
   private stackContextFiles(contextFiles: { path: string; content: string }[]): void {
-    const sharedPath =
-      this.instructions?.source === "managed" && this.instructions.managedPath !== undefined
-        ? this.instructions.managedPath
-        : RELAY_INSTRUCTIONS_LABEL;
-    const sharedContent =
-      this.instructions?.source === "managed" ? this.instructions.text : RELAY_AGENTS_TEXT;
-
-    const sharedPaths = new Set<string>([sharedPath, RELAY_INSTRUCTIONS_LABEL]);
+    const sharedPaths = new Set<string>([RELAY_INSTRUCTIONS_LABEL]);
     const cwd = this.lastCtx?.cwd;
     if (cwd !== undefined) {
       sharedPaths.add(join(resolveProjectRoot(cwd), ".agents", RELAY_INSTRUCTIONS_FILE));
-    }
-    if (this.instructions?.managedPath !== undefined) {
-      sharedPaths.add(this.instructions.managedPath);
     }
     for (let i = contextFiles.length - 1; i >= 0; i -= 1) {
       if (sharedPaths.has(contextFiles[i]?.path as string)) contextFiles.splice(i, 1);
@@ -583,7 +634,7 @@ export class RelayController {
       const personaIndex = contextFiles.findIndex((file) => file.path === persona.agentsFile);
       if (personaIndex >= 0) insertAt = personaIndex;
     }
-    contextFiles.splice(insertAt, 0, { path: sharedPath, content: sharedContent });
+    contextFiles.splice(insertAt, 0, { path: RELAY_INSTRUCTIONS_LABEL, content: RELAY_AGENTS_TEXT });
 
     if (persona && !contextFiles.some((file) => file.path === persona.agentsFile)) {
       contextFiles.push({ path: persona.agentsFile, content: persona.body });
@@ -645,7 +696,7 @@ export class RelayController {
     this.actionLog = undefined;
     this.persona = undefined;
     this.leadSkills = undefined;
-    this.instructions = undefined;
+    this.foregroundInfo = undefined;
     this.lastCtx = undefined;
     this.activity = "idle";
     this.activeFlag = false;

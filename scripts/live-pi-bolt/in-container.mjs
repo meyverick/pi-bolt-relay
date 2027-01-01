@@ -420,7 +420,7 @@ function writeMessagesProbeExtension(dir) {
       '              const prompt = String(session.systemPrompt ?? "");',
       '              if (prompt.includes("RELAY_WORKER_A_MARKER")) label = "worker-a";',
       '              else if (prompt.includes("RELAY_WORKER_B_MARKER")) label = "worker-b";',
-      '              else if (prompt.includes("RELAY_LEAD_PERSONA_MARKER")) label = "lead";',
+      '              else if (prompt.includes("# Team Lead")) label = "lead";',
       "            } catch {}",
       "            let immutable = null;",
       "            try { immutable = session.extensionRunner.messagesImmutable(); } catch {}",
@@ -555,7 +555,9 @@ class RpcClient {
 
 // ---------------------------------------------------------------- personas/fixtures
 
-const LEAD_MARKER = "RELAY_LEAD_PERSONA_MARKER";
+// The lead persona is packaged-only now (a project `.agents/lead/`
+// persona is ignored), so identify the lead by its packaged text.
+const PACKAGED_LEAD_MARKER = "# Team Lead";
 const WA_MARKER = "RELAY_WORKER_A_MARKER";
 const WB_MARKER = "RELAY_WORKER_B_MARKER";
 function writePersona(project, slug, name, marker) {
@@ -1079,7 +1081,7 @@ function handleModelRequest(parsed) {
 
   const isWorkerA = allText.includes(WA_MARKER);
   const isWorkerB = allText.includes(WB_MARKER);
-  const isLead = allText.includes(LEAD_MARKER) || (!isWorkerA && !isWorkerB);
+  const isLead = allText.includes(PACKAGED_LEAD_MARKER) || (!isWorkerA && !isWorkerB);
 
   if (isWorkerA || isWorkerB) {
     const who = isWorkerA ? "worker-a" : "worker-b";
@@ -1248,7 +1250,6 @@ let relayChild = null;
   const markerPath = join(workDir, "marker-trusted.txt");
   rmSync(markerPath, { force: true });
   writeMarkerExtension(projectTrusted, markerPath);
-  writePersona(projectTrusted, "lead", "lead", LEAD_MARKER);
   writePersona(projectTrusted, "worker-a", "worker-a", WA_MARKER);
   writePersona(projectTrusted, "worker-b", "worker-b", WB_MARKER);
   stubState.handler = handleModelRequest;

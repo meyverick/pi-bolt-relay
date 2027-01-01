@@ -6,14 +6,22 @@
  * `skills` is the shared-skills directory. Public roster projections carry
  * metadata and skill summaries only — never persona bodies.
  */
-import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  type Dirent,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   type AgentMetadata,
   parseAndValidateAgentFrontmatter,
   parseSkillFrontmatterSummary,
 } from "./frontmatter.js";
-import { resolveProjectRoot } from "./reconcile.js";
+import { MANAGED_MARKER_FILE, resolveProjectRoot } from "./reconcile.js";
 
 const AGENT_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -165,28 +173,244 @@ export function discoverAgentSkillSummaries(skillsDir?: string): AgentSkillSumma
   return summaries.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export type ProjectLeadSkills = {
+  /** Safe `<project-root>/.agents/lead/skills` directory, when present. */
+  readonly skillsDir?: string;
+  /**
+   * User-entry paths (skill folders and flat `*.md` files) to hand to
+   * Pi beside the packaged lead skills, sorted by entry name. Pi's
+   * loader applies naming, recursion, ignore and collision rules;
+   * only our safety rules are applied here: marker-carrying folders
+   * (at any depth) and symlinks escaping `.agents/` are excluded.
+   */
+  readonly paths: readonly string[];
+};
+
+type SafeLeadSkillsDir = {
+  readonly skillsDir: string;
+  readonly realAgentsRoot: string;
+};
+
 /**
- * Resolve `<project-root>/.agents/lead/skills` when it exists, is a directory,
- * and resolves safely inside `<project-root>/.agents/`. Used for trusted
- * coordinators regardless of whether `.agents/lead/AGENTS.md` exists.
+ * Resolve `<project-root>/.agents/lead/skills` when it exists, is a
+ * directory, and resolves safely inside `<project-root>/.agents/`.
+ * A symlinked `.agents` itself is refused outright.
  */
-export function resolveProjectLeadSkillsDir(cwd: string, homeDir?: string): string | undefined {
+function resolveSafeLeadSkillsDir(
+  cwd: string,
+  homeDir?: string,
+  warn?: (message: string) => void,
+): SafeLeadSkillsDir | undefined {
   const projectRoot = resolveProjectRoot(cwd, homeDir);
   const agentsRoot = join(projectRoot, ".agents");
-  const candidateSkills = join(agentsRoot, RESERVED_LEAD_HANDLE, "skills");
+  const leadDir = join(agentsRoot, RESERVED_LEAD_HANDLE);
+  const candidateSkills = join(leadDir, "skills");
   try {
+    const agentsStat = lstatSync(agentsRoot);
+    if (agentsStat.isSymbolicLink()) {
+      warn?.(`${agentsRoot} is a symbolic link; refusing to load user lead skills from it.`);
+      return undefined;
+    }
+    if (!agentsStat.isDirectory()) return undefined;
     const realAgentsRoot = realpathSync(agentsRoot);
-    if (!existsSync(candidateSkills) || !statSync(candidateSkills).isDirectory()) {
-      return undefined;
+    for (const dir of [leadDir, candidateSkills]) {
+      if (!existsSync(dir) || !statSync(dir).isDirectory()) return undefined;
+      if (!isContainedInside(realAgentsRoot, realpathSync(dir))) return undefined;
     }
-    const realSkillsDir = realpathSync(candidateSkills);
-    if (!isContainedInside(realAgentsRoot, realSkillsDir)) {
-      return undefined;
-    }
-    return resolve(candidateSkills);
+    return { skillsDir: resolve(candidateSkills), realAgentsRoot };
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Collect the user's own lead-skill paths under
+ * `<project-root>/.agents/lead/skills/` (trusted coordinators only;
+ * callers gate on trust) to hand to Pi's loader beside the packaged
+ * skills. When the folder holds no marker-carrying folder at any
+ * depth and no escaping link, the whole folder is handed over so
+ * Pi's own naming, nesting and ignore rules apply exactly;
+ * otherwise the safe paths are handed over one by one. Folders
+ * carrying the package's ownership marker never load from the
+ * project at any depth, and symlinks escaping `.agents/` are refused.
+ */
+export function resolveProjectLeadSkills(
+  cwd: string,
+  options: {
+    readonly homeDir?: string;
+    readonly warn?: (message: string) => void;
+  } = {},
+): ProjectLeadSkills {
+  const safe = resolveSafeLeadSkillsDir(cwd, options.homeDir, options.warn);
+  if (!safe) return { paths: [] };
+  const { skillsDir, realAgentsRoot } = safe;
+
+  const isContainedInAgents = (path: string): boolean => {
+    try {
+      return isContainedInside(realAgentsRoot, realpathSync(path));
+    } catch {
+      return false;
+    }
+  };
+  const hasMarkerDir = (dir: string): boolean => {
+    try {
+      lstatSync(join(dir, MANAGED_MARKER_FILE));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // Per-path contribution (used when marked or escaping entries make
+  // handing over the whole folder unsafe): hand Pi the paths and let
+  // its own loader apply naming, recursion, ignore and collision
+  // rules. We keep only our own safety rules: folders carrying the
+  // ownership marker never load (at any depth) and symlinks escaping
+  // .agents/ are refused.
+  const hasSkillMarkdown = (dir: string): boolean => {
+    try {
+      const candidate = join(dir, "SKILL.md");
+      return statSync(candidate).isFile() && isContainedInAgents(candidate);
+    } catch {
+      return false;
+    }
+  };
+  // True when a subtree contains a marker folder or an entry escaping
+  // .agents/ — handing the parent folder to Pi could then load it.
+  const subtreeUnsafe = (dir: string): boolean => {
+    let dirEntries: Dirent[];
+    try {
+      dirEntries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    for (const entry of dirEntries) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      const fullPath = join(dir, entry.name);
+      let stats: ReturnType<typeof statSync>;
+      try {
+        stats = statSync(fullPath);
+      } catch {
+        continue;
+      }
+      if (!isContainedInAgents(fullPath)) return true;
+      if (stats.isDirectory()) {
+        if (hasMarkerDir(fullPath)) return true;
+        if (subtreeUnsafe(fullPath)) return true;
+      }
+    }
+    return false;
+  };
+  // A renamed copy of a packaged skill (marker copied along, folder
+  // renamed so our cleanup no longer recognises it) stays unloaded
+  // like any marked folder — but unlike a packaged-name copy, which
+  // cleanup already reports, nothing else ever mentions it. Warn
+  // once per such folder, naming it and how to make it load.
+  const packagedLeadSkillNames = new Set([
+    "relay-apply",
+    "relay-authoring",
+    "relay-staffing",
+    "relay-tasking",
+  ]);
+  const warnMarkedCopy = (dir: string): void => {
+    if (packagedLeadSkillNames.has(basename(dir))) return;
+    options.warn?.(
+      `${dir} is not loaded as a lead skill because it carries a ${MANAGED_MARKER_FILE} marker. Delete ${join(dir, MANAGED_MARKER_FILE)} to load it as your own skill.`,
+    );
+  };
+  const warnMarkedInSubtree = (dir: string): void => {
+    let dirEntries: Dirent[];
+    try {
+      dirEntries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      );
+    } catch {
+      return;
+    }
+    for (const entry of dirEntries) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      const fullPath = join(dir, entry.name);
+      let stats: ReturnType<typeof statSync>;
+      try {
+        stats = statSync(fullPath);
+      } catch {
+        continue;
+      }
+      if (!isContainedInAgents(fullPath) || !stats.isDirectory()) continue;
+      if (hasMarkerDir(fullPath)) warnMarkedCopy(fullPath);
+      warnMarkedInSubtree(fullPath);
+    }
+  };
+
+  const collectPaths = (dir: string, isRoot: boolean): string[] => {
+    let dirEntries: Dirent[];
+    try {
+      dirEntries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      );
+    } catch {
+      return [];
+    }
+    const found: string[] = [];
+    for (const entry of dirEntries) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      const fullPath = join(dir, entry.name);
+      let stats: ReturnType<typeof statSync>;
+      try {
+        stats = statSync(fullPath);
+      } catch {
+        continue;
+      }
+      // Refuse symlinks escaping .agents/ at every depth.
+      if (!isContainedInAgents(fullPath)) continue;
+      if (stats.isDirectory()) {
+        // A folder carrying the ownership marker is an old managed
+        // copy: it and everything under it never load from the project.
+        if (hasMarkerDir(fullPath)) {
+          warnMarkedCopy(fullPath);
+          warnMarkedInSubtree(fullPath);
+          continue;
+        }
+        if (hasSkillMarkdown(fullPath)) {
+          // Pi loads this folder applying its own rules; fall back to
+          // the SKILL.md file itself when a marked or escaping entry
+          // below could otherwise be reached by Pi's recursion.
+          if (subtreeUnsafe(fullPath)) {
+            warnMarkedInSubtree(fullPath);
+            found.push(join(fullPath, "SKILL.md"));
+          } else {
+            found.push(fullPath);
+          }
+        } else {
+          found.push(...collectPaths(fullPath, false));
+        }
+      } else if (isRoot && stats.isFile() && entry.name.endsWith(".md")) {
+        found.push(fullPath);
+      }
+    }
+    return found;
+  };
+  let userPaths: string[];
+  if (!subtreeUnsafe(skillsDir)) {
+    // Clean folder: hand Pi the whole folder so its root ignore
+    // files, recursion, naming and collisions apply exactly.
+    userPaths = [skillsDir];
+  } else {
+    userPaths = collectPaths(skillsDir, true).map((p) => resolve(p));
+    for (const filename of [".gitignore", ".ignore", ".fdignore"]) {
+      const ignorePath = join(skillsDir, filename);
+      try {
+        lstatSync(ignorePath);
+        options.warn?.(
+          `${ignorePath} will not be applied to lead skills because per-skill paths are handed to Pi (marked or escaping entries are present).`,
+        );
+      } catch {
+        // No root ignore file by that name.
+      }
+    }
+  }
+
+  return { skillsDir, paths: userPaths };
 }
 
 function resolvePersonaAt(cwd: string, slug: string, homeDir?: string): AgentResolveResult {
@@ -305,15 +529,6 @@ export function resolveAgentResult(cwd: string, slug: string, homeDir?: string):
 export function resolveAgentPersona(cwd: string, slug: string, homeDir?: string): AgentPersona | undefined {
   const result = resolveAgentResult(cwd, slug, homeDir);
   return result.ok ? result.persona : undefined;
-}
-
-/**
- * Resolve the project-local foreground `lead` persona (reserved for
- * spawning, valid as the coordinator persona). Unlike
- * {@link resolveAgentResult} this accepts the reserved `lead` slug.
- */
-export function resolveProjectLeadPersona(cwd: string, homeDir?: string): AgentResolveResult {
-  return resolvePersonaAt(cwd, RESERVED_LEAD_HANDLE, homeDir);
 }
 
 /**

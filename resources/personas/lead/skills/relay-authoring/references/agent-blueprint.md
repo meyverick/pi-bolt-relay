@@ -10,7 +10,7 @@ Exact specification, language-agnostic template, admission examples, and split m
 
 | Field | Required | Rules |
 | ----- | ----- | ----- |
-| Directory `<slug>` | Yes | Matches `/^[a-z0-9][a-z0-9_-]{0,63}$/` and is NEVER `main` (reserved foreground alias), `lead` (package-managed foreground coordinator), or `skills` (shared team skills directory). Strongly prefer lowercase kebab-case matching frontmatter `name`. Must stay inside `./.agents/` (no escaping symlinks). |
+| Directory `<slug>` | Yes | Matches `/^[a-z0-9][a-z0-9_-]{0,63}$/` and is NEVER `main` (reserved foreground alias), `lead` (reserved packaged foreground coordinator), or `skills` (shared team skills directory). Strongly prefer lowercase kebab-case matching frontmatter `name`. Must stay inside `./.agents/` (no escaping symlinks). |
 | `name` | Yes | String, trimmed length `1..64`, matches `/^[a-z0-9-]+$/`, no leading or trailing `-`, no consecutive `--`, no XML tags. |
 | `description` | Yes | String, trimmed non-empty, length `1..1,024`, no XML tags. Exposed directly as `role` in `relay_list_agents()` and `relay_get_agent_profile({ slug })`. |
 | `metadata` | No | Optional YAML mapping. Extra non-reserved keys are ignored; `model`, `thinking`, `excludeExtensions`, and `tools` are strictly validated when present. |
@@ -91,7 +91,7 @@ metadata:
 ## 4. Agent-Only Skills vs. Shared Skills
 
 * **Agent-Only Skill (`./.agents/<slug>/skills/<skill>/SKILL.md`)**: Loaded by `pi-bolt-relay` only inside the spawned `<slug>` worker when the project is trusted. Use when a procedure belongs exclusively to `<slug>`.
-* **Shared Team Skill (`./.agents/skills/<skill>/SKILL.md`)**: Discovered automatically for the lead and every worker in the repository. Use `PROMOTE SKILL` when `@lead` or `>= 2` specialists rely on the same workflow, or when adding a custom workflow alongside managed skills.
+* **Shared Team Skill (`./.agents/skills/<skill>/SKILL.md`)**: Discovered automatically for the lead and every worker in the repository. Use `PROMOTE SKILL` when `@lead` or `>= 2` specialists rely on the same workflow, or when adding a custom workflow alongside the packaged lead skills.
 * Prefer the portable `<skill>/SKILL.md` directory layout (standalone top-level `<skill>.md` files are accepted but less portable). Every skill MUST contain YAML frontmatter with a non-empty `description` (and kebab-case `name` matching the directory) or `relay_list_agents()` and `relay_get_agent_profile({ slug })` silently omit it.
 * **Name Collisions**: When two discovered skills share the same `name`, Pi keeps the first discovered copy and emits a collision warning; avoid reusing skill names across shared and agent-only scopes.
 

@@ -16,8 +16,8 @@ The extension factory does no I/O, spawns nothing, and starts no timers. It regi
 
 On activation the controller:
 
-1. Reconciles managed files when the project is trusted (untrusted projects run entirely from embedded in-memory texts and write nothing).
-2. Resolves the coordinator persona: a valid project `.agents/lead/AGENTS.md` wins; otherwise the packaged lead persona is used. An invalid project lead persona on an explicit `--relay` start fails startup.
+1. On trusted starts only, deletes unchanged relay-owned copies written by earlier versions (edited, unmarked or linked copies are kept; untrusted projects are untouched). Nothing is ever written into the project: persona, skills and instructions all come from the embedded packaged texts.
+2. Uses the packaged coordinator persona. A project `.agents/lead/AGENTS.md`, valid or not, is ignored with a warning and left unchanged; the user's own skills under `./.agents/lead/skills/` still load beside the packaged ones in trusted projects.
 3. Records the persona in the session (`pi-bolt-relay.persona` entry) so a later resume without `--relay` restores coordination — but process supervision stays gated on the explicit flag.
 4. Stacks context files once per turn: global and workspace `AGENTS.md`, then shared `RELAY-AGENTS.md`, then the stripped persona body.
 5. Registers the coordination tools always, and the five process tools only when authorized (explicit `--relay` and trusted; rechecked on every launch).
@@ -46,7 +46,7 @@ Process supervision delegates to a single tiny Rust binary, `pi-bolt-relay-super
 | Activation lifecycle | `src/controller.ts` |
 | Workers | `src/workers.ts` |
 | Roster + frontmatter | `src/roster.ts`, `src/frontmatter.ts` |
-| Managed-file reconciliation | `src/reconcile.ts` |
+| Legacy-copy cleanup + project-root resolution | `src/reconcile.ts` |
 | Messenger + action log | `src/conversations.ts`, `src/action-log.ts` |
 | Wakeup engine | `src/wakeups.ts` |
 | Coordination tools | `src/tools-relay.ts` |

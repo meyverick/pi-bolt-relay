@@ -515,9 +515,9 @@ describe("spec scenario: --no-session coordinator (W2a)", () => {
   );
 });
 
-describe("spec scenario: project lead persona (W2b)", () => {
+describe("spec scenario: project lead persona ignored (W2b)", () => {
   test(
-    "valid project lead overrides the packaged coordinator in a real session",
+    "valid project lead is ignored in a real session; the packaged coordinator is used",
     async () => {
       const project = makeTempDir("pi-bolt-relay-lead-project-");
       const agentDir = makeTempDir("pi-bolt-relay-lead-agent-");
@@ -570,8 +570,10 @@ describe("spec scenario: project lead persona (W2b)", () => {
       try {
         await session.prompt("hi");
         await waitForCondition("coordinator responded", () => captured.length >= 1);
-        expect(captured.join("\n")).toContain("CUSTOM_LEAD_MARKER_BODY");
-        expect(captured.join("\n")).not.toContain("discover, staff, author, scope, task, verify");
+        expect(captured.join("\n")).not.toContain("CUSTOM_LEAD_MARKER_BODY");
+        expect(captured.join("\n")).toContain("Team Lead");
+        // The ignored project persona file is left unchanged on disk.
+        expect(readFileSync(join(leadDir, "AGENTS.md"), "utf8")).toContain("CUSTOM_LEAD_MARKER_BODY");
       } finally {
         session.dispose();
         coordFaux.unregister();
@@ -580,7 +582,7 @@ describe("spec scenario: project lead persona (W2b)", () => {
     TEST_TIMEOUT_MS,
   );
 
-  test("invalid project lead persona makes explicit --relay startup fail with its validation errors", async () => {
+  test("invalid project lead persona is ignored too; explicit --relay startup proceeds", async () => {
     const { makeFakePi: mkPi, makeFakeCtx: mkCtx, fireHandlers } = await import("./fakes.ts");
     const project = makeTempDir("pi-bolt-relay-badlead-project-");
     const leadDir = join(project, ".agents", "lead");
@@ -593,9 +595,10 @@ describe("spec scenario: project lead persona (W2b)", () => {
     const previousExitCode = process.exitCode;
     try {
       await fireHandlers(fake, "session_start", { type: "session_start", reason: "startup" }, fakeCtx.ctx);
-      expect(process.exitCode).toBe(1);
-      expect(fakeCtx.shutdownCalls()).toBeGreaterThanOrEqual(1);
-      expect(fake.tools.size).toBe(0);
+      expect(process.exitCode).toBe(previousExitCode);
+      expect(fakeCtx.shutdownCalls()).toBe(0);
+      expect([...fake.tools.keys()]).toContain("relay_list_agents");
+      expect(fakeCtx.notifications.some((n) => n.message.includes("is ignored"))).toBe(true);
     } finally {
       // Assigning undefined does not clear exitCode; reset explicitly.
       process.exitCode = previousExitCode ?? 0;

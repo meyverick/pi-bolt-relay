@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { loadSkills } from "@earendil-works/pi-coding-agent";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findPackageRoot, resolvePackagedLeadSkillsDir } from "../src/package-root.ts";
@@ -7,8 +8,7 @@ import {
   discoverAgentSkillSummaries,
   isValidAgentSlug,
   resolveAgentResult,
-  resolveProjectLeadPersona,
-  resolveProjectLeadSkillsDir,
+  resolveProjectLeadSkills,
   scanRelayRoster,
 } from "../src/roster.ts";
 import { cleanupTempDirs, makeTempDir } from "./fakes.ts";
@@ -104,15 +104,261 @@ describe("roster discovery", () => {
     expect(scan.diagnostics[0]?.slug).toBe("main");
   });
 
-  test("project lead persona resolves through the dedicated foreground path", () => {
+  test("user lead skill paths: folders, flat files and nested groups; marked folders at any depth and escaping symlinks excluded", () => {
     const cwd = makeTempDir();
-    writePersona(cwd, "lead", "---\nname: lead\ndescription: Project coordinator.\n---\nCustom lead body.\n");
-    const result = resolveProjectLeadPersona(cwd);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.persona.slug).toBe("lead");
-      expect(result.persona.body).toBe("Custom lead body.");
-    }
+    const skillsRoot = join(cwd, ".agents", "lead", "skills");
+    const writeSkill = (rel: string, name: string, description?: string) => {
+      const path = join(skillsRoot, rel);
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(
+        path,
+        `---\nname: ${name}\n${description ? `description: ${description}\n` : ""}---\nBody.\n`,
+        "utf8",
+      );
+    };
+    writeSkill(join("custom-lead-skill", "SKILL.md"), "custom-lead-skill", "Custom folder skill.");
+    writeSkill("flat-lead-skill.md", "flat-lead-skill", "Custom flat skill.");
+    writeSkill(join("group", "nested-skill", "SKILL.md"), "nested-skill", "Nested group skill.");
+    writeSkill(join("group", "deep-group", "deep-skill", "SKILL.md"), "deep-skill", "Deep skill.");
+    // Name collisions are Pi's call now: the path is still handed over.
+    writeSkill(join("relay-apply", "SKILL.md"), "relay-apply", "User copy of a packaged skill.");
+    // Marked folders never load, at the top level or nested.
+    writeSkill(join("old-managed", "SKILL.md"), "old-managed", "Edited old managed copy.");
+    writeFileSync(join(skillsRoot, "old-managed", ".pi-bolt-relay-managed.json"), "{}\n", "utf8");
+    writeSkill(join("group", "nested-managed", "SKILL.md"), "nested-managed", "Marked nested copy.");
+    writeFileSync(join(skillsRoot, "group", "nested-managed", ".pi-bolt-relay-managed.json"), "{}\n", "utf8");
+    writeSkill(join("marked-group", "hidden-skill", "SKILL.md"), "hidden-skill", "Under a marked group.");
+    writeFileSync(join(skillsRoot, "marked-group", ".pi-bolt-relay-managed.json"), "{}\n", "utf8");
+
+    const resolved = resolveProjectLeadSkills(cwd);
+
+    expect(resolved.skillsDir).toBe(skillsRoot);
+    expect(resolved.paths).toEqual([
+      join(skillsRoot, "custom-lead-skill"),
+      join(skillsRoot, "flat-lead-skill.md"),
+      join(skillsRoot, "group", "deep-group", "deep-skill"),
+      join(skillsRoot, "group", "nested-skill"),
+      join(skillsRoot, "relay-apply"),
+    ]);
+  });
+
+  test("paths handed to Pi's real loader yield exactly the skills Pi loads", async () => {
+    const cwd = makeTempDir();
+    const skillsRoot = join(cwd, ".agents", "lead", "skills");
+    const writeSkillFile = (rel: string, content: string) => {
+      const path = join(skillsRoot, rel);
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, content, "utf8");
+    };
+    const fm = (name: string | undefined, description: string) =>
+      `---\n${name ? `name: ${name}\n` : ""}description: ${description}\n---\nBody.\n`;
+    writeSkillFile(join("custom-lead-skill", "SKILL.md"), fm("custom-lead-skill", "Custom folder skill."));
+    writeSkillFile(join("group", "nested-skill", "SKILL.md"), fm("nested-skill", "Nested group skill."));
+    // This folder's own .gitignore excludes its SKILL.md in Pi; with
+    // the whole folder handed over, Pi also does not load its flat
+    // sibling (flat files count only at the contributed root).
+    writeSkillFile(join("ignored-skill", "SKILL.md"), fm("ignored-skill", "Ignored skill."));
+    writeSkillFile(join("ignored-skill", "other.md"), fm("other-skill", "Other file skill."));
+    writeFileSync(join(skillsRoot, "ignored-skill", ".gitignore"), "/SKILL.md\n", "utf8");
+    // Two nameless flat files: Pi names both after the parent folder.
+    writeSkillFile("aaa-first.md", fm(undefined, "First nameless flat skill."));
+    writeSkillFile("bbb-second.md", fm(undefined, "Second nameless flat skill."));
+    // A user skill colliding with a packaged name: packaged must win.
+    writeSkillFile(join("relay-tasking", "SKILL.md"), fm("relay-tasking", "User copy."));
+
+    const resolved = resolveProjectLeadSkills(cwd);
+    const packagedDir = resolvePackagedLeadSkillsDir();
+    if (!packagedDir) throw new Error("packaged lead skills dir must resolve in tests");
+    const loaded = loadSkills({
+      cwd,
+      agentDir: makeTempDir("pi-bolt-relay-empty-agent-"),
+      skillPaths: [packagedDir, ...resolved.paths],
+      includeDefaults: false,
+    });
+
+    expect(loaded.skills.map((s) => s.name).sort()).toEqual([
+      "custom-lead-skill",
+      "nested-skill",
+      "relay-apply",
+      "relay-authoring",
+      "relay-staffing",
+      "relay-tasking",
+      "skills",
+    ]);
+    const byName = new Map(loaded.skills.map((s) => [s.name, s]));
+    // The nameless-flat winner is the first file, named after the folder.
+    expect(byName.get("skills")?.filePath).toBe(join(skillsRoot, "aaa-first.md"));
+    // The ignore-excluded folder contributes nothing under whole-folder handoff.
+    expect(byName.has("ignored-skill")).toBe(false);
+    expect(byName.has("other-skill")).toBe(false);
+    // Packaged wins the name clash.
+    expect(byName.get("relay-tasking")?.filePath.startsWith(packagedDir)).toBe(true);
+  });
+
+  test("clean skills folder is handed to Pi whole so its root ignore file applies (real loader)", () => {
+    const cwd = makeTempDir();
+    const skillsRoot = join(cwd, ".agents", "lead", "skills");
+    const writeSkill = (rel: string, name: string) => {
+      const path = join(skillsRoot, rel);
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, `---\nname: ${name}\ndescription: ${name} skill.\n---\nBody.\n`, "utf8");
+    };
+    writeSkill(join("excluded-skill", "SKILL.md"), "excluded-skill");
+    writeSkill(join("included-skill", "SKILL.md"), "included-skill");
+    writeSkill(join("group", "nested-skill", "SKILL.md"), "nested-skill");
+    // Root ignore file excludes one skill folder's SKILL.md.
+    writeFileSync(join(skillsRoot, ".gitignore"), "/excluded-skill/SKILL.md\n", "utf8");
+
+    const warnings: string[] = [];
+    const resolved = resolveProjectLeadSkills(cwd, { warn: (m) => warnings.push(m) });
+    expect(resolved.paths).toEqual([skillsRoot]);
+    expect(warnings).toEqual([]);
+
+    const packagedDir = resolvePackagedLeadSkillsDir();
+    if (!packagedDir) throw new Error("packaged lead skills dir must resolve in tests");
+    const loaded = loadSkills({
+      cwd,
+      agentDir: makeTempDir("pi-bolt-relay-empty-agent-"),
+      skillPaths: [packagedDir, ...resolved.paths],
+      includeDefaults: false,
+    });
+    expect(loaded.skills.map((s) => s.name).sort()).toEqual([
+      "included-skill",
+      "nested-skill",
+      "relay-apply",
+      "relay-authoring",
+      "relay-staffing",
+      "relay-tasking",
+    ]);
+  });
+
+  test("marked folder forces per-path handoff with a root-ignore warning; real loader loads the rest (real loader)", () => {
+    const cwd = makeTempDir();
+    const skillsRoot = join(cwd, ".agents", "lead", "skills");
+    const writeSkill = (rel: string, name: string) => {
+      const path = join(skillsRoot, rel);
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, `---\nname: ${name}\ndescription: ${name} skill.\n---\nBody.\n`, "utf8");
+    };
+    writeSkill(join("always-loaded", "SKILL.md"), "always-loaded");
+    writeSkill(join("marked-skill", "SKILL.md"), "marked-skill");
+    writeFileSync(join(skillsRoot, "marked-skill", ".pi-bolt-relay-managed.json"), "{}\n", "utf8");
+    // This root ignore file would exclude always-loaded if the whole
+    // folder were handed over; per-path handoff means it does not apply.
+    writeFileSync(join(skillsRoot, ".gitignore"), "/always-loaded/SKILL.md\n", "utf8");
+
+    const warnings: string[] = [];
+    const resolved = resolveProjectLeadSkills(cwd, { warn: (m) => warnings.push(m) });
+    expect(resolved.paths).toEqual([join(skillsRoot, "always-loaded")]);
+    // One warning for the root ignore file, one for the marked folder.
+    expect(warnings).toHaveLength(2);
+    expect(
+      warnings.some((w) => w.includes(join(skillsRoot, ".gitignore")) && w.includes("will not be applied")),
+    ).toBe(true);
+    expect(
+      warnings.some((w) => w.includes(join(skillsRoot, "marked-skill")) && w.includes("not loaded")),
+    ).toBe(true);
+
+    const packagedDir = resolvePackagedLeadSkillsDir();
+    if (!packagedDir) throw new Error("packaged lead skills dir must resolve in tests");
+    const loaded = loadSkills({
+      cwd,
+      agentDir: makeTempDir("pi-bolt-relay-empty-agent-"),
+      skillPaths: [packagedDir, ...resolved.paths],
+      includeDefaults: false,
+    });
+    expect(loaded.skills.map((s) => s.name).sort()).toEqual([
+      "always-loaded",
+      "relay-apply",
+      "relay-authoring",
+      "relay-staffing",
+      "relay-tasking",
+    ]);
+  });
+
+  test("renamed marked copies warn once (incl. nested); packaged-name marked copies stay silent; deleting the marker loads it", () => {
+    const cwd = makeTempDir();
+    const skillsRoot = join(cwd, ".agents", "lead", "skills");
+    const writeMarked = (rel: string, name: string) => {
+      const dir = join(skillsRoot, rel);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: ${name} skill.\n---\nBody.\n`,
+        "utf8",
+      );
+      writeFileSync(join(dir, ".pi-bolt-relay-managed.json"), "{}\n", "utf8");
+      return dir;
+    };
+    const renamedDir = writeMarked("my-apply", "my-apply");
+    const nestedDir = writeMarked(join("group", "my-nested"), "my-nested");
+    // Packaged-name marked copies (unchanged or edited) get no extra warning.
+    writeMarked("relay-apply", "relay-apply");
+    const editedPackagedDir = writeMarked("relay-tasking", "relay-tasking");
+    writeFileSync(join(editedPackagedDir, "SKILL.md"), "EDITED BODY\n", "utf8");
+
+    const warnings: string[] = [];
+    const resolved = resolveProjectLeadSkills(cwd, { warn: (m) => warnings.push(m) });
+    expect(resolved.paths.some((p) => p.includes("my-apply"))).toBe(false);
+    expect(warnings).toHaveLength(2);
+    expect(warnings.some((w) => w.includes(renamedDir) && w.includes("not loaded"))).toBe(true);
+    expect(warnings.some((w) => w.includes(nestedDir) && w.includes("not loaded"))).toBe(true);
+    expect(warnings.some((w) => w.includes("relay-apply"))).toBe(false);
+    expect(warnings.some((w) => w.includes("relay-tasking"))).toBe(false);
+
+    // Deleting the copied marker makes the renamed skill the user's own: it loads.
+    rmSync(join(renamedDir, ".pi-bolt-relay-managed.json"));
+    const packagedDir = resolvePackagedLeadSkillsDir();
+    if (!packagedDir) throw new Error("packaged lead skills dir must resolve in tests");
+    const after = resolveProjectLeadSkills(cwd, { warn: (m) => warnings.push(m) });
+    const loaded = loadSkills({
+      cwd,
+      agentDir: makeTempDir("pi-bolt-relay-empty-agent-"),
+      skillPaths: [packagedDir, ...after.paths],
+      includeDefaults: false,
+    });
+    expect(loaded.skills.map((s) => s.name)).toContain("my-apply");
+  });
+
+  test("symlinked .agents is refused for user lead skills with a warning", () => {
+    const cwd = makeTempDir();
+    const outside = makeTempDir();
+    const outsideAgents = join(outside, "agentsroot");
+    const evilDir = join(outsideAgents, "lead", "skills", "evil-skill");
+    mkdirSync(evilDir, { recursive: true });
+    writeFileSync(
+      join(evilDir, "SKILL.md"),
+      "---\nname: evil-skill\ndescription: Escaped skill.\n---\nBody.\n",
+      "utf8",
+    );
+    symlinkSync(outsideAgents, join(cwd, ".agents"), process.platform === "win32" ? "junction" : "dir");
+
+    const warnings: string[] = [];
+    const resolved = resolveProjectLeadSkills(cwd, { warn: (m) => warnings.push(m) });
+
+    expect(resolved.paths).toEqual([]);
+    expect(warnings.some((w) => w.includes(join(cwd, ".agents")) && w.includes("symbolic link"))).toBe(true);
+  });
+
+  test("lead skill symlink escaping .agents/ is refused", () => {
+    const cwd = makeTempDir();
+    const outside = makeTempDir();
+    const evilDir = join(outside, "evil-skill");
+    mkdirSync(evilDir, { recursive: true });
+    writeFileSync(
+      join(evilDir, "SKILL.md"),
+      "---\nname: evil-skill\ndescription: Escaped skill.\n---\nBody.\n",
+      "utf8",
+    );
+    mkdirSync(join(cwd, ".agents", "lead", "skills"), { recursive: true });
+    symlinkSync(
+      evilDir,
+      join(cwd, ".agents", "lead", "skills", "evil-skill"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const resolved = resolveProjectLeadSkills(cwd);
+    expect(resolved.paths).toEqual([]);
   });
 
   test("malformed personas produce diagnostics and are excluded from agents", () => {
@@ -159,16 +405,15 @@ describe("roster discovery", () => {
     expect(scanRelayRoster(cwd)).toEqual({ agents: [], diagnostics: [] });
   });
 
-  test("subdirectory launch discovers repo-root roster, lead persona, and lead skills", () => {
+  test("subdirectory launch discovers repo-root roster and user lead skills", () => {
     const repo = makeTempDir();
     mkdirSync(join(repo, ".git"), { recursive: true });
     writePersona(repo, "backend", validPersona());
-    writePersona(repo, "lead", "---\nname: lead\ndescription: Coordinator.\n---\nLead body.\n");
-    const leadSkillsDir = join(repo, ".agents", "lead", "skills", "relay-apply");
-    mkdirSync(leadSkillsDir, { recursive: true });
+    const repoSkillDir = join(repo, ".agents", "lead", "skills", "repo-skill");
+    mkdirSync(repoSkillDir, { recursive: true });
     writeFileSync(
-      join(leadSkillsDir, "SKILL.md"),
-      "---\nname: relay-apply\ndescription: Apply change.\n---\nBody.\n",
+      join(repoSkillDir, "SKILL.md"),
+      "---\nname: repo-skill\ndescription: Repo custom lead skill.\n---\nBody.\n",
       "utf8",
     );
     const sub = join(repo, "packages", "app");
@@ -177,12 +422,13 @@ describe("roster discovery", () => {
     expect(scanRelayRoster(sub).agents.map((a) => a.slug)).toEqual(["backend"]);
     const backend = resolveAgentResult(sub, "backend");
     expect(backend.ok).toBe(true);
-    const lead = resolveProjectLeadPersona(sub);
-    expect(lead.ok).toBe(true);
-    expect(resolveProjectLeadSkillsDir(sub)).toBe(join(repo, ".agents", "lead", "skills"));
+    const leadSkills = resolveProjectLeadSkills(sub);
+    expect(leadSkills.skillsDir).toBe(join(repo, ".agents", "lead", "skills"));
+    // No marked or escaping entries: the whole folder is handed to Pi.
+    expect(leadSkills.paths).toEqual([join(repo, ".agents", "lead", "skills")]);
   });
 
-  test("resolveProjectLeadSkillsDir rejects symlinks escaping .agents/", () => {
+  test("resolveProjectLeadSkills rejects a skills symlink escaping .agents/", () => {
     const repo = makeTempDir();
     const outside = makeTempDir();
     mkdirSync(join(repo, ".agents", "lead"), { recursive: true });
@@ -195,7 +441,8 @@ describe("roster discovery", () => {
     const linkPath = join(repo, ".agents", "lead", "skills");
     symlinkSync(outside, linkPath, process.platform === "win32" ? "junction" : "dir");
 
-    expect(resolveProjectLeadSkillsDir(repo)).toBeUndefined();
+    expect(resolveProjectLeadSkills(repo).skillsDir).toBeUndefined();
+    expect(resolveProjectLeadSkills(repo).paths).toEqual([]);
   });
 
   test("roster and lead skills never adopt home directory .agents/", () => {
@@ -211,7 +458,7 @@ describe("roster discovery", () => {
     const standalone = join(fakeHome, "projects", "standalone");
     mkdirSync(standalone, { recursive: true });
 
-    expect(resolveProjectLeadSkillsDir(standalone, fakeHome)).toBeUndefined();
+    expect(resolveProjectLeadSkills(standalone, { homeDir: fakeHome }).paths).toEqual([]);
     expect(scanRelayRoster(standalone, fakeHome)).toEqual({ agents: [], diagnostics: [] });
     const resolved = resolveAgentResult(standalone, "backend", fakeHome);
     expect(resolved.ok).toBe(false);

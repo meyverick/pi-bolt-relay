@@ -6,9 +6,10 @@
  *    writes nothing.
  * 2. Relay activation: with `--relay` in a trusted project with a
  *    backend persona, session_start registers the nine relay_* tools,
- *    records the lead persona entry, reconciles RELAY-AGENTS.md and the
- *    managed lead skills, lists the backend specialist without leaking
- *    its body, and refuses to message it before spawn.
+ *    records the lead persona entry, writes no relay files into the
+ *    project (packaged resources are used in memory), lists the
+ *    backend specialist without leaking its body, and refuses to
+ *    message it before spawn.
  * 3. Real worker spawn: relay_spawn_agent creates a real in-process SDK
  *    worker session (faux provider via temp agentDir models/auth), the
  *    worker wakes on the coordinator message and reads it, and despawn
@@ -211,12 +212,12 @@ try {
       "activation must record the lead persona entry",
     );
     assert(
-      existsSync(join(project, ".agents", "RELAY-AGENTS.md")),
-      "trusted activation must reconcile RELAY-AGENTS.md",
+      !existsSync(join(project, ".agents", "RELAY-AGENTS.md")),
+      "trusted activation must write no RELAY-AGENTS.md into the project",
     );
     assert(
-      existsSync(join(project, ".agents", "lead", "skills", "relay-tasking", "SKILL.md")),
-      "trusted activation must reconcile managed lead skills",
+      !existsSync(join(project, ".agents", "lead")),
+      "trusted activation must write no lead skills into the project",
     );
 
     const listed = await callTool(fake, "relay_list_agents", {}, ctx);
@@ -241,8 +242,17 @@ try {
 
     assert(fake.commands.has("relay"), "activation must register the /relay command");
 
-    const diskAgents = readFileSync(join(project, ".agents", "RELAY-AGENTS.md"), "utf8");
-    assert(diskAgents.includes("relay_send_message"), "reconciled RELAY-AGENTS.md must document relay tools");
+    const contextFiles = [{ path: "global/AGENTS.md", content: "GLOBAL" }];
+    for (const handler of fake.handlers.get("before_agent_start") ?? []) {
+      await handler({ messageType: "user", systemPromptOptions: { contextFiles } }, ctx);
+    }
+    const stackedRelay = contextFiles.find((f) => f.path === "pi-bolt-relay:resources/RELAY-AGENTS.md");
+    assert(
+      stackedRelay?.content.includes("relay_send_message"),
+      "stacked packaged relay instructions must document relay tools",
+    );
+    const stackedPersona = contextFiles.find((f) => f.path === "pi-bolt-relay:personas/lead/AGENTS.md");
+    assert(stackedPersona?.content.includes("Team Lead"), "stacked packaged lead persona must be used");
     console.log(
       "smoke: relay activation phase OK (14 tools, persona recorded, roster private, /relay registered)",
     );

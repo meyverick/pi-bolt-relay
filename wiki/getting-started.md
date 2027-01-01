@@ -55,8 +55,8 @@ pi-bolt --relay
 What happens on a trusted start:
 
 1. The foreground session becomes `@lead` (also reachable as `@main`) and gains the relay tool suite plus the `/relay` command.
-2. Shared guidance is reconciled to `.agents/RELAY-AGENTS.md` and the packaged lead workflow skills to `.agents/lead/skills/` — both are package-managed (see [Agents and skills](agents-and-skills.md)); foreign files are never overwritten.
-3. A valid project `.agents/lead/AGENTS.md` overrides the packaged coordinator persona. An invalid one fails startup with its validation errors.
+2. The shared guidance, lead persona and lead workflow skills come from the installed package — nothing is written into your project (see [Agents and skills](agents-and-skills.md)). Unchanged copies written by earlier versions are deleted once; edited or foreign files are kept.
+3. A project `.agents/lead/AGENTS.md` is ignored with a warning (the packaged coordinator persona is used); put project rules in the workspace `AGENTS.md`. Your own skills under `.agents/lead/skills/` still load beside the packaged ones.
 4. Background process supervision is authorized for this session only (explicit `--relay` plus trusted project). The supervisor binary itself starts lazily on the first process launch.
 
 Without `--relay`, and without a remembered relay persona in the session, nothing activates: no tools, no files, no sidecar. Resuming a relay session without `--relay` restores coordination (persona, roster, Messenger) but never process supervision.
@@ -68,7 +68,7 @@ The `examples/delivery-team/` folder contains copy-ready `@backend` and `@fronte
 ## Building from source
 
 ```bash
-cd modules/pi-bolt-relay
+cd packages/pi-bolt-relay
 bun install
 bun run check
 ```

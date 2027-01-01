@@ -48,22 +48,21 @@ Skills stack in three tiers, loaded only in trusted projects for project-local t
 2. Shared project skills under `./.agents/skills/` (trusted only);
 3. The persona's own `./.agents/<slug>/skills/` (trusted only, and only for that persona — other workers never see them).
 
-The coordinator likewise stacks global, workspace, shared `RELAY-AGENTS.md`, and persona context once per turn, and discovers the project lead persona's skills in trusted projects.
+The coordinator likewise stacks global, workspace, shared `RELAY-AGENTS.md`, and persona context once per turn, and loads the packaged lead skills plus the user's own skills from `./.agents/lead/skills/` in trusted projects. Flat lead skills — a lone `*.md` file directly in that folder — need a unique frontmatter `name:`: Pi names nameless flat files after their parent folder, so only the first one loads.
 
-## Package-managed files
+## Packaged lead resources and old copies
 
-Two things are package-owned and carry ownership markers (identity, version, content hash):
+The lead persona, the four lead skills and the shared `RELAY-AGENTS.md` instructions come from the installed package only, in trusted and untrusted projects alike. Nothing of them is written into the project, so an upgrade takes effect on the next start with no project changes.
 
-- `.agents/RELAY-AGENTS.md` with sidecar `.agents/.RELAY-AGENTS.pi-bolt-relay-managed.json`;
-- `.agents/lead/skills/<skill>/` directories, each with its own `.pi-bolt-relay-managed.json` marker.
+Earlier versions wrote copies into the project, each carrying an ownership marker (identity, version, content hash): `.agents/RELAY-AGENTS.md` with its sidecar, and `.agents/lead/skills/<skill>/` directories. On a trusted start, copies whose marker is valid and whose content still matches it are deleted (a CRLF-only difference counts as unchanged), and folders left empty are removed. Edited copies are kept with a warning saying they are no longer used, and they do not load. Unmarked, foreign or linked files are never deleted, and untrusted projects are left completely untouched.
 
-Reconciliation happens only on trusted relay starts, is idempotent, upgrades untouched copies, and restores drift with a warning. Files without a valid marker are foreign and are never overwritten — the packaged text is used in memory instead. Symlinked or otherwise unsafe managed paths are preserved untouched with a packaged fallback. Your own `.agents/lead/AGENTS.md` persona is never managed: valid project leads override the packaged coordinator.
+A project `.agents/lead/AGENTS.md` no longer replaces the packaged persona: it is ignored with a warning that names the file, and left unchanged — put project rules in the workspace `AGENTS.md` instead. The user's own skills under `.agents/lead/skills/` (folders with a `SKILL.md`, or flat `*.md` files) still load for the lead beside the packaged ones in trusted projects. Folders carrying the ownership marker never load from the project, and a user skill named like a packaged one is skipped with a warning so the packaged skill stays in use.
 
 Project-root discovery walks up to the nearest `.git` or `.agents` ancestor, but never adopts the home directory itself (a common `~/.agents` would otherwise capture every folder below home); it falls back to the working directory instead.
 
 ## Durable personas
 
-The packaged `relay-authoring` skill governs roster changes: personas must describe standing functions (workspace, technology, or module roles), never a single deliverable; `description` must carry positive ownership, collaboration interfaces, and negative delegation boundaries, because that string is all peers ever see. Managed folders (anything carrying `.pi-bolt-relay-managed.json`) are read-only — route custom workflows to differently named shared skills instead.
+The packaged `relay-authoring` skill governs roster changes: personas must describe standing functions (workspace, technology, or module roles), never a single deliverable; `description` must carry positive ownership, collaboration interfaces, and negative delegation boundaries, because that string is all peers ever see. Route custom lead-only workflows to `./.agents/lead/skills/` and shared workflows to differently named skills under `./.agents/skills/` instead.
 
 ## Delivery verification flow
 

@@ -1,5 +1,5 @@
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -154,6 +154,11 @@ const tempDirs: string[] = [];
 
 export function makeTempDir(prefix = "pi-bolt-relay-test-"): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
+  // Every temp project gets its own `.git` marker so project-root
+  // resolution stops here and can never walk up to the real user
+  // profile's `.agents` (temp folders sit inside the profile, and
+  // with a fake HOME the home guard would not match the real one).
+  mkdirSync(join(dir, ".git"), { recursive: true });
   tempDirs.push(dir);
   return dir;
 }

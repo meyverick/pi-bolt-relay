@@ -15,7 +15,7 @@ Invoking `relay-apply` authorizes `@lead` to run unattended: staffing, non-destr
 
 **Hard-Stop Escalations (pause and ask the user immediately):**
 - OpenSpec root is missing (`root: null`), a declared store cannot be resolved, change selection is ambiguous, `openspec validate` fails, `openspec instructions apply` reports `state: "blocked"` or `missingArtifacts`, or `lifecycleError` is present.
-- Roster work requires a destructive `RETIRE / CONSOLIDATE` operation or conflicts with a package-managed folder carrying `.pi-bolt-relay-managed.json`.
+- Roster work requires a destructive `RETIRE / CONSOLIDATE` operation.
 - Implementation or verification reveals a spec/design contradiction, missing requirement, or scope expansion—never silently drop, narrow, or defer specified behavior.
 - A specialist exits unexpectedly, stays `idle` without replying, hits the autonomous wakeup cap, repeats identical unresolved findings with no progress across consecutive verify rounds, or still has findings after **10** verify-fix rounds.
 
@@ -61,7 +61,7 @@ Invoking `relay-apply` authorizes `@lead` to run unattended: staffing, non-destr
 ## Phase 2: Staffing Audit (`relay-staffing`)
 
 1. Run `relay-staffing` against the change artifacts: call `relay_list_agents()`, inspect candidates via `relay_get_agent_profile({ slug })`, and inspect shared `./.agents/skills/`.
-2. Classify every domain needed by the change as `Ready`, `Needs Upgrade` (user-owned folders only; never package-managed `.pi-bolt-relay-managed.json` folders), or durable `Missing Role` (reject task-shaped personas; never count foreground `foreground: true` `@lead` as spawnable capacity). Independent verification is a needed capability of any change that edits files: an existing specialist whose role covers it is `Ready` and no additional verifier is created, unless it implements any part of the change; otherwise list the durable `verifier` as a `Missing Role`.
+2. Classify every domain needed by the change as `Ready`, `Needs Upgrade`, or durable `Missing Role` (reject task-shaped personas; never count foreground `foreground: true` `@lead` as spawnable capacity). Independent verification is a needed capability of any change that edits files: an existing specialist whose role covers it is `Ready` and no additional verifier is created, unless it implements any part of the change; otherwise list the durable `verifier` as a `Missing Role`.
 3. Record a concise staffing summary. Gaps, including a missing `verifier`, go straight to Phase 3 without pausing; if every role is `Ready`, go to Phase 4.
 
 ---
@@ -69,8 +69,8 @@ Invoking `relay-apply` authorizes `@lead` to run unattended: staffing, non-destr
 ## Phase 3: Conditional Unattended Authoring (`relay-authoring`)
 
 1. Invoke `relay-authoring` with explicit unattended authorization for non-destructive operations (`CREATE AGENT`, `UPGRADE AGENT`, `SPLIT AGENT`, `PROMOTE SKILL`).
-2. Follow every `relay-authoring` phase and gate: run Phase 1 audit, log the concise change plan before editing, obey `Durable Role`, `Managed Folders Read-Only`, `Surgical Edits Only`, `Strict Frontmatter Contract`, and `Portability & Sanitization`, and complete Phase 4 verification (`relay_list_agents()` zero diagnostics and `relay_get_agent_profile({ slug })`). Create the `verifier` under its contract there.
-3. If `RETIRE / CONSOLIDATE` or a managed-folder conflict is encountered, stop and wait for explicit user approval.
+2. Follow every `relay-authoring` phase and gate: run Phase 1 audit, log the concise change plan before editing, obey `Durable Role`, `Surgical Edits Only`, `Strict Frontmatter Contract`, and `Portability & Sanitization`, and complete Phase 4 verification (`relay_list_agents()` zero diagnostics and `relay_get_agent_profile({ slug })`). Create the `verifier` under its contract there.
+3. If `RETIRE / CONSOLIDATE` is encountered, stop and wait for explicit user approval.
 4. If any updated specialist currently has `status: "online"`, restart it (`relay_despawn_agent({ handle })` followed by `relay_spawn_agent({ slug })`) so the worker loads the updated persona and skills.
 5. **Local Roster Commit (Git Repos Only)**: If inside a git repository and Phase 3 created or updated `./.agents/` files, inspect `git status`, stage ONLY the explicit `./.agents/` paths touched in Phase 3 (never `git add -A`, `git add .`, `--no-verify`, or `--amend`), and create a dedicated local roster commit before Phase 4 waves begin so feature diffs remain free of roster noise. Skip cleanly if not inside a git repository.
 
