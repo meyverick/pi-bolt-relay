@@ -47,3 +47,4 @@ Build hygiene is also enforced: every emitted `dist/*.js` module is far below pi
 - Long-session memory behavior with many concurrent workers under a compiled binary.
 - The delivery flow introduced in 0.2.0 (verification through a `verifier`, fresh-subagent final audit): it has run one live delivery, on Windows. Whether it lowers the lead's token cost compared with earlier releases is still unmeasured.
 - 0.3.0's package-only lead resources: checked with a real `pi-bolt` 1.7.4 session on Windows (skill commands, skill reading, roster) against a stand-in model, and on Linux with Pi. macOS is not verified.
+- In 0.2.0 and 0.3.0 the lead persona and shared instructions never reached the model when an extension loaded earlier replaced the system prompt (`pi-memory` does). Fixed in 0.3.1 and checked against a real `pi-memory` install. An extension loaded later that replaces the prompt without building on the current one still drops them.

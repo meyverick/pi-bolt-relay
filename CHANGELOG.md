@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2027-01-01
+
+### Fixed
+
+- The lead persona and the shared relay instructions no longer disappear when another extension loaded before pi-bolt-relay replaces the whole system prompt (as pi-memory does): the relay now also adds its two files to such a replaced prompt, in either load order. Affected versions: 0.2.0 and 0.3.0.
+
 ## [0.3.0] - 2027-01-01
 
 ### Changed

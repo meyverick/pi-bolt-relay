@@ -14,6 +14,7 @@
  */
 import type {
   BeforeAgentStartEvent,
+  BeforeAgentStartEventResult,
   ExtensionAPI,
   ExtensionContext,
   ResourcesDiscoverResult,
@@ -607,15 +608,45 @@ export class RelayController {
     return skillPaths.length > 0 ? { skillPaths } : undefined;
   }
 
-  onBeforeAgentStart(event: BeforeAgentStartEvent, ctx: ExtensionContext): void {
+  onBeforeAgentStart(
+    event: BeforeAgentStartEvent,
+    ctx: ExtensionContext,
+  ): BeforeAgentStartEventResult | undefined {
     this.lastCtx = ctx;
-    if (!this.activeFlag) return;
+    if (!this.activeFlag) return undefined;
     this.updateLeadSkillSummaries(event.systemPromptOptions?.skills);
     if (event.messageType === "user") {
       this.wakeups?.resetAutoTurns();
     }
     this.activity = "working";
     this.stackContextFiles(event.systemPromptOptions.contextFiles);
+    return this.augmentReplacedPrompt(event);
+  }
+
+  /**
+   * When an extension loaded before the relay already replaced the
+   * whole system prompt (`forceSystemPrompt` set), Pi ignores the
+   * context files stacked above, so the shared instructions and the
+   * lead persona would never reach the model. Append whichever of
+   * the two files is not already in the replaced prompt, rendered
+   * exactly as Pi renders context files, and return the augmented
+   * prompt. When the prompt was not replaced, return nothing and
+   * let the stacked context files ride as usual.
+   */
+  private augmentReplacedPrompt(event: BeforeAgentStartEvent): BeforeAgentStartEventResult | undefined {
+    const forced = event.systemPromptOptions?.forceSystemPrompt;
+    if (forced === undefined) return undefined;
+    const base = typeof event.systemPrompt === "string" ? event.systemPrompt : forced;
+    const files: readonly { readonly path: string; readonly content: string }[] = [
+      { path: RELAY_INSTRUCTIONS_LABEL, content: RELAY_AGENTS_TEXT },
+      ...(this.persona ? [{ path: this.persona.agentsFile, content: this.persona.body }] : []),
+    ];
+    const missing = files.filter((file) => !base.includes(`<project_instructions path="${file.path}">`));
+    if (missing.length === 0) return undefined;
+    const suffix = missing
+      .map((file) => `<project_instructions path="${file.path}">\n${file.content}\n</project_instructions>`)
+      .join("\n\n");
+    return { systemPrompt: base.length > 0 ? `${base}\n\n${suffix}` : suffix };
   }
 
   private stackContextFiles(contextFiles: { path: string; content: string }[]): void {

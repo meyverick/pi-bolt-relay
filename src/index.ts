@@ -126,7 +126,7 @@ export default function relayExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("before_agent_start", (event, ctx) => {
-    controller?.onBeforeAgentStart(event, ctx);
+    return controller?.onBeforeAgentStart(event, ctx);
   });
 
   pi.on("agent_before_settle", (event, _ctx) => {
