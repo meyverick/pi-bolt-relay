@@ -12,6 +12,7 @@ Large jobs rarely fit in one conversation. Without help you open window after wi
 
 - **Out of the way until you ask.** Ordinary sessions are left alone. The team appears only when you start a relay session (`pi-bolt --relay`).
 - **Specialists you define.** Each one is described in your project, with its own role and its own skills.
+- **Nothing extra to look after.** The lead and its playbooks come with the package, so updates arrive without adding files to your project.
 - **Messages that wake the right one.** You send a request and carry on. The reply brings you back when it arrives.
 - **A second pair of eyes.** In delivery work, one specialist checks what another built, so the lead can spend its attention on directing the job.
 - **Long-running work that reports back.** Servers, tests and interactive commands run in the background and tell you when they finish, fail, become ready or wait for an answer. This needs a project you have marked as trusted.

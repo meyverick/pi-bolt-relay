@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-01
+
 ### Changed
 
 - The lead persona, the four lead skills and the shared relay instructions now always come from the installed package. Nothing is written into the project on trusted or untrusted starts, so upgrades take effect on the next start.
